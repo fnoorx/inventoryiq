@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from services.barcode_decoder import BarcodeResult
+from services.database_schema import ensure_database_schema
 from services.inventory_repository import InventoryRepository, InventoryUnitInput, SYNC_FAILED
 from services.label_intake import (
     cancel_label_scan,
@@ -136,7 +137,7 @@ def test_second_supplied_turfline_label_verifies_style_and_size(tmp_path):
             VisibleSize(system="EU", value="42"),
             VisibleSize(system="CM", value="26.5"),
         ],
-        raw_visible_text="TURFLINE 360 UT QX1008 700 8.5",
+        raw_visible_text="TURFLINE PRO QX1008 700 8.5",
         warnings=[],
         unreadable_fields=[],
     )
@@ -149,7 +150,7 @@ def test_second_supplied_turfline_label_verifies_style_and_size(tmp_path):
     )
     lookup = StockxGtinLookupResult(
         gtin="0200000000035",
-        product_id="product-vapor-edge",
+        product_id="product-turfline",
         variant_id="variant-8-5",
         variant_value="M 8.5",
         normalized_size="8.5",
@@ -411,3 +412,24 @@ def test_scan_migration_and_identity_deduplication_are_idempotent(tmp_path):
             )
         }
     assert "label_scans" in tables
+
+
+def test_confirmation_writes_inventory_to_configured_database_url(tmp_path, monkeypatch):
+    configured = tmp_path / "configured.db"
+    stray = tmp_path / "stray.db"
+    ensure_database_schema(configured)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{configured.as_posix()}")
+    monkeypatch.setenv("INVENTORY_DATABASE_PATH", str(stray))
+    scan_repository = LabelScanRepository()
+    result = process(tmp_path, scan_repository=scan_repository, supplied_price=180)
+
+    confirmed = confirm_label_scan(
+        result.scan.scan_id,
+        scan_repository=scan_repository,
+        sheet=FakeInventorySheet([inventory_header(with_id=True)]),
+    )
+
+    with sqlite3.connect(configured) as connection:
+        stored = connection.execute("SELECT inventory_id FROM inventory_units").fetchall()
+    assert stored == [(confirmed.item.inventory_id,)]
+    assert not stray.exists()
