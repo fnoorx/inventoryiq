@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>InventoryIQ · Sign in</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <main>
+    <section class="card">
+      <p>InventoryIQ preview</p>
+      <h1>Password</h1>
+
+      {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+      <form method="post" action="/preview-login">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="password">6-digit password</label>
+        <input id="password" name="password" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="current-password" required autofocus>
+        <div class="button-row"><button class="primary" type="submit">Sign in</button></div>
+      </form>
+      <p>Test preview — changes stay in the test copy.</p>
+    </section>
+  </main>
+</body>
+</html>

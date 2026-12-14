@@ -21,7 +21,7 @@ from services.label_preprocessing import (
 
 
 def test_decode_supported_barcode_and_deduplicates_rotations(monkeypatch):
-    decoded = SimpleNamespace(text="0200000000028", format="EAN-13")
+    decoded = SimpleNamespace(text="0040000000013", format="EAN-13")
     calls = []
 
     def read_barcodes(image):
@@ -41,12 +41,12 @@ def test_decode_supported_barcode_and_deduplicates_rotations(monkeypatch):
 
     assert len(results) == 1
     assert len(calls) == 1
-    assert results[0].gtin == "0200000000028"
+    assert results[0].gtin == "0040000000013"
     assert results[0].valid_checksum is True
 
 
 def test_decode_barcodes_skips_byte_identical_preprocessing_variants(monkeypatch):
-    decoded = SimpleNamespace(text="0200000000028", format="EAN-13")
+    decoded = SimpleNamespace(text="0040000000013", format="EAN-13")
     calls = []
     monkeypatch.setattr(
         barcode_decoder.zxingcpp,
@@ -71,8 +71,8 @@ def test_decode_barcodes_skips_byte_identical_preprocessing_variants(monkeypatch
 
 
 def test_invalid_barcode_check_digit_is_rejected():
-    assert validate_gtin_check_digit("0200000000028") is True
-    assert validate_gtin_check_digit("0200000000029") is False
+    assert validate_gtin_check_digit("0040000000013") is True
+    assert validate_gtin_check_digit("0040000000014") is False
     assert validate_gtin_check_digit("123") is False
 
 
@@ -100,7 +100,7 @@ def test_synthetic_degraded_images_generate_all_variants(transformation):
     cv2.rectangle(image, (120, 150), (700, 380), (235, 235, 235), -1)
     cv2.putText(
         image,
-        "QX1002 300   W 9   M 7.5",
+        "ZZ0003 903   W 9   M 7.5",
         (160, 270),
         cv2.FONT_HERSHEY_SIMPLEX,
         1.0,
@@ -132,3 +132,22 @@ def test_invalid_type_and_oversized_image_are_rejected():
         validate_image_bytes(b"not an image", filename="label.txt")
     with pytest.raises(ImageValidationError, match="too large"):
         validate_image_bytes(b"\xff\xd8\xff" + b"0" * 20, max_bytes=10)
+
+
+def test_a_real_upc_a_image_decodes_as_ean13_once_across_identical_variants():
+    import zxingcpp
+
+    barcode = zxingcpp.create_barcode("04000000004", zxingcpp.BarcodeFormat.UPCA)
+    bars = np.array(zxingcpp.write_barcode_to_image(barcode, scale=3))
+    canvas = np.full((300, 600), 255, np.uint8)
+    canvas[60:60 + bars.shape[0], 100:100 + bars.shape[1]] = bars
+    png = cv2.imencode(".png", canvas)[1].tobytes()
+    variants = [ImageVariant(name, png, "image/png", 600, 300) for name in ("original", "grayscale")]
+    variants.append(ImageVariant("broken", b"not an image", "image/png", 1, 1))
+
+    results = decode_barcodes(variants)
+
+    assert [result.as_dict() for result in results] == [{
+        "text": "0040000000044", "format": "EAN13", "source_variant": "original",
+        "valid_checksum": True, "gtin": "0040000000044",
+    }]

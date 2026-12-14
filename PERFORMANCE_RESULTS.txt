@@ -1,0 +1,293 @@
+InventoryIQ   |   Synthetic inventory benchmark
+
+1. Test conditions and elapsed time
+-----------------------------------
+The same offline harness ran against the standalone services before and
+after optimization. It generated 1,000 units with 333 linked sales and
+no pending edits. All sales shared a date and payout. This deliberately
+tests a case where a payout index cannot narrow the search.
+
+Run python -m scripts.benchmark_inventory --repeats 3 for the current build.
+Each timing is the median of three runs after warmup. Both versions returned
+matching result digests for all six cases. Timings exclude setup and network
+latency. They are local observations, not service-level guarantees.
+
+Workload               Before ms    After ms    Speedup
+poll                      64.575       7.712      8.37x
+backfill                 855.446       5.592    152.98x
+daily                   1093.232      92.416     11.83x
+already_linked             4.678       2.692      1.74x
+history                  505.249     517.916      0.98x
+dense_synthetic          269.191       1.175    229.10x
+
+Daily sync includes backfill. Dense pairing isolates an eight-order case.
+Unlinked history took about 2.5% longer here. The identical payouts put
+every candidate in every order's search window, leaving the full scan plus
+index overhead. Small timing differences can also reflect machine load.
+
+2. Resource use
+---------------
+CPU is process time. Peak bytes cover traced Python allocations in a
+separate run, excluding native allocations and total resident memory.
+
+Workload              CPU ms before / after    Peak bytes before / after
+poll                    62.500 /    7.523       3,589,763 /     80,161
+backfill               859.375 /    5.642         924,512 /    812,050
+daily                 1078.125 /   88.542       6,850,134 /  3,699,125
+already_linked           4.724 /    2.500          47,017 /     45,548
+history                500.000 /  515.625         768,711 /    632,310
+dense_synthetic        265.625 /    1.188      16,441,360 /     87,312
+
+Workload              SQL calls    Rows rewritten    Sheet bytes read
+poll                  3 -> 5         0 -> 0       138,454 -> 237
+backfill           3001 -> 2      1000 -> 0       138,691 -> 138,691
+daily              3006 -> 7      1000 -> 0       554,053 -> 554,053
+
+The poll used 99.83% fewer modeled sheet bytes. SQL calls rose from three
+to five because 333 orders require four bounded lookups plus a retry check.
+Sheet bytes measure compact JSON values, excluding transport overhead.
+Both SQLite databases occupied 626,688 bytes. Avoiding writes reduces work
+without shrinking the existing database. No disk savings were observed.
+
+3. WHY IT WAS SLOW AND WHAT I CHANGED
+------------------------------------
+Big O describes how work grows with input size. For example, O(N) means
+roughly twice the work for twice as many rows. O(1) means a fixed number of
+operations. A fixed number of database queries can still read many rows.
+Space below means extra working memory. Bounds assume ordinary hash lookup
+costs and fixed-width records. They cover the named stage of each workflow.
+The diffs omit surrounding validation and error handling.
+
+A. Backfill of unchanged inventory IDs
+
+Before, each known ID triggered a lookup, a timestamp update and another
+lookup to return the updated unit. The caller discarded that return value.
+For 1,000 units, that was 3 x 1,000 operations plus one retry query.
+
+I read the synced ID and row pairs once and looked up each ID in memory.
+The row only tells us whether the placement changed. Inventory ID still
+identifies the unit. Moved rows, failed syncs and duplicate IDs still get
+checked. An unchanged placement leaves sheet_synced_at and
+updated_at alone. Neither timestamp records the most recent no-op check.
+
+Diff excerpt from services/inventory_service.py
+
+  + synced_rows = repository.synced_sheet_rows()
+    for row_number, row in rows_by_number.items():
+        ...
+  -     if repository.get(existing_id) is not None:
+  +     if synced_rows.get(existing_id) == row_number:
+  +         result.valid_existing.append(entry)
+  +         continue
+  +     if existing_id in synced_rows or repository.get(existing_id) is not None:
+            repository.mark_sheet_synced(existing_id, row_number)
+
+Counting the work
+  1. Before, get() issued a SELECT. mark_sheet_synced() issued an UPDATE
+     and then a SELECT to return the updated unit. Each unchanged row
+     repeated all three statements. Add one final retry query for 3N + 1.
+  2. After, one SELECT loads the synced ID and row pairs into a dictionary.
+     Building the dictionary costs O(N) time and O(N) memory.
+  3. Each row gets one expected O(1) dictionary lookup. Unchanged rows
+     skip the write. Add one final retry query for a total of two statements.
+
+For N known, unchanged units with no pending retries
+  SQL statements      O(N) -> O(1)     3N + 1 -> 2
+  Rows rewritten      O(N) -> zero
+  Python row work     O(N) -> O(N)
+  Working memory      O(N) -> O(N)
+The sheet still needs a full pass to detect duplicate IDs. The speedup came
+from eliminating database round trips and writes. Changed rows still cost
+additional work.
+
+B. Repeat sales poll
+
+Before, the worker downloaded the entire Sales tab to check the header, loaded
+all units once to look for pending writes and again to match sales, then
+read every processed order number. It paid those costs on an idle poll.
+
+I read just the header, selected pending rows in SQL, and checked incoming
+order numbers in batches of at most 100. The processed-order table is only
+queried for numbers missing from inventory. The first genuinely new sale
+loads units without orders. A sold unit leaves that pool immediately.
+The worker still reports missing fields and retries failed Sheet writes.
+
+Diff excerpt from services/stockx_order_sheet_sync.py
+
+  - rows = sheet.get_all_values()
+  - resolve_sheet_columns(rows[0] if rows else [], required=SALE_SHEET_REQUIRED_FIELDS)
+  + resolve_sheet_columns(sheet_header_values(sheet), required=SALE_SHEET_REQUIRED_FIELDS)
+
+  - units = {unit.inventory_id: unit for unit in repository.list_units()}
+  - recorded_orders = {unit.order_number for unit in units.values() if unit.order_number}
+  - processed = order_repository.list_order_numbers()
+  + units = None
+
+  - for order in orders:
+  + for order, recorded_orders in orders_with_recorded_numbers(orders, repository, order_repository):
+        ...
+  +     if units is None:
+  +         units = {unit.inventory_id: unit for unit in repository.list_units_without_order()}
+        match = choose_sale_unit(order, payload, units, reader)
+
+Counting the work
+  1. Before, downloading N rows of H cells cost O(N x H). Loading all
+     units cost O(N), and reading the processed-order table cost O(P).
+  2. After, the header costs O(H). The retry path asks SQL for pending units.
+     The order lookup sends only the incoming IDs in batches of up to 100.
+     The processed-order query checks only IDs absent from inventory.
+  3. With no new orders, the matching pool is never built. The client does
+     O(R) work across all batches. With a new sale, the client loads and
+     searches the units without orders, and a successful sale leaves that
+     pool immediately.
+
+Let N be inventory rows, H Sheet columns, P stored processed orders, R orders
+in the poll and B the batch size. With no new sales or pending writes
+  Sheet cells read    O(N x H) -> O(H)
+  Python work         O(N x H + P + R) -> O(H + R)
+  Working memory      O(N x H + P) -> O(H + B), excluding input and results
+  Result storage      O(R) -> O(R) for the list of recorded orders
+The database may still scan O(N) rows for pending fields. Indexed order
+lookups can cost O(R log N + R log P) in the database. StockX fetching and
+deduplication also retain incoming orders. The entire poll is not O(1).
+
+C. Daily sync and listing repair
+
+Several stages built complete Python objects for the same inventory. Sold
+items without active listings rarely needed listing checks.
+
+I filtered out old sales during listing checks while keeping sold units with
+active listings visible as warnings. Repair selects the ID, two link columns
+and the fields needed to filter out held, deleted and pending delete or
+restore units. I released the planning data before
+repair and added a faster calendar check for common Sheet dates. Legacy
+formats retain the existing parser. The repricer also reads inventory once
+when preparing Min Ask values. That last change was outside the daily replay.
+
+For N units at fixed Sheet width, the unchanged daily path still sorts IDs
+and scans full rows. With a fixed number of active listings, its Python
+time is O(N log N) before and after, and working memory stays O(N). Fewer
+objects and database calls explain the measured improvement. Fresh Sheet
+reads remain in place for reconciliation and write verification.
+
+Diff excerpts from services/stockx_listing_link.py and services/repricer_run.py
+
+  - units = {unit.inventory_id: unit for unit in repository.list_units()}
+  + units = {unit.inventory_id: unit for unit in repository.list_listing_candidates(active_ids)}
+
+  + units = repository.list_units()
+  - held = {unit.inventory_id for unit in repository.list_units() if ...}
+  + held = {unit.inventory_id for unit in units if ...}
+  - values = {... for unit in repository.list_units() if unit.inventory_id not in held}
+  + values = {... for unit in units if unit.inventory_id not in held}
+
+Counting the work
+  1. Listing checks materialized N inventory objects before. Now they
+     materialize L eligible candidates returned by the query. This stage
+     goes from O(N) to O(L) object allocations. In the worst case L = N.
+  2. Sheet repair reads just the fields it uses. Min Ask reuses one load
+     instead of loading the same inventory twice. Both stages stay linear
+     in the rows they process, with fewer objects or fields per run.
+  3. Header resolution made H comparisons for each of F known fields.
+     Now it builds one index of H headers and does F dictionary lookups.
+     The expected time drops from O(F x H) to O(H + F).
+  4. For common dates, parse_sheet_date() extracts month, day and year and
+     passes them to date(). Both parsers do O(1) work per fixed-width date.
+     Direct validation uses fewer operations. Legacy formats still fall
+     through to strptime.
+
+D. Historical order matching
+
+Before, every unlinked order checked every candidate row, repeatedly parsing
+the same payouts. Already-linked orders also incurred formatting work.
+
+I sorted exact Decimal payouts once and used two binary searches to find
+the inclusive one-cent window. Only those candidates go through the full
+style, size, date, platform and payout checks. Fractional cents stay intact.
+Already-linked orders skip display formatting and unnecessary detail reads
+during history linking. The offline benchmark excludes network savings.
+
+Diff excerpt from services/stockx_history_link.py
+
+  + by_payout.sort()
+    ...
+  + start = bisect_left(by_payout, payout - PAYOUT_TOLERANCE, key=itemgetter(0))
+  + end = bisect_right(by_payout, payout + PAYOUT_TOLERANCE, key=itemgetter(0))
+    candidates_by_order[number] = {
+        key
+  -     for key, (row, row_columns) in candidates.items()
+  -     if row_matches_order(row, row_columns, payload, payout)
+  +     for _, key in by_payout[start:end]
+  +     if row_matches_order(*candidates[key], payload, payout)
+    }
+
+Counting the work
+  1. Before, each of M orders visited C rows. Multiply the loops for O(M x C).
+  2. After, parse and sort the C payouts once, costing O(C log C).
+  3. Two binary searches per order cost O(M log C). An order paying $101.10
+     visits rows from $101.09 through $101.11, inclusive. A row with the
+     exact payout $101.1101 falls outside that range.
+  4. Check K pairs inside those windows across all orders for O(K).
+     The full matching rules still run on each of those pairs.
+
+Let C be candidate rows, M unlinked orders, K total pairs inside the payout
+windows, and E pairs passing every check. For candidate matching alone
+  Time before         O(M x C)
+  Time after          O(C log C + M log C + K)
+  Working memory      O(C + M + E) -> O(C + M + E)
+The sorted index adds O(C) space. If every payout is identical, K can still
+reach M x C. The index helps most when payouts vary. Group assignment is a
+separate step below.
+
+E. Ambiguous groups of sales
+
+Before, the matcher saved every valid assignment and then scored each one.
+With eight orders, eight units and just one forbidden pairing, the benchmark
+produced 8! - 7! = 35,280 assignments. Most repeated the same partial work.
+
+I used dynamic programming. After each order, assignments that used the
+same set of units have the same remaining options. I kept their best score,
+the unique best path if one exists, and a count of feasible paths. Equal
+best scores still trigger review. The eight-order search cap stays in place.
+
+Diff excerpt from choose_pairing() in services/stockx_history_link.py
+
+  - pairings = []
+  - search(0, set(), [])  # Save every complete assignment
+  - for pairing in pairings:
+  -     fits = [fit(order, key) for order, key in pairing]
+  -     scores.append(...)
+  + states = {frozenset(): ((Decimal(0), 0), [], 1)}
+  + for order in orders:
+  +     fits = {key: fit(order, key) for key in candidates_by_order[order]}
+  +     following = {}
+  +     for used, ((amount, days), path, count) in states.items():
+  +         for key, (delta, distance) in fits.items():
+  +             if key in used:
+  +                 continue
+  +             target = used | {key}
+  +             score = (amount + delta, days + distance)
+  +             ...  # Keep the best score, detect ties and count feasible paths
+  +     states = following
+
+Counting the work
+  1. Before, up to g! complete assignments each stored and scored g pairs.
+     The synthetic case scored 35,280 x 8 = 282,240 pairs with fit().
+  2. After, 1->A and 2->B leave the same choices for order 3 as 1->B and
+     2->A. Both paths arrive at the set {A, B}. Costs add across orders,
+     so the cheaper prefix stays cheaper after the same future choices.
+     If the prefixes tie, the solver records that there is no unique best
+     path to this state. Feasible paths are counted separately.
+  3. There are up to 2^g sets. Each tries up to g candidates, and copying
+     the set or path costs up to O(g). Multiply for O(g^2 x 2^g) time.
+     Each stored state uses up to O(g) space, so O(g x 2^g) bounds memory.
+  4. The synthetic case now calls fit() 63 times, once per allowed pair.
+     Reusing a score still requires the state transitions counted above.
+
+For g orders and g units in a dense group sent to the pairing solver
+  Time before         O(g x g!) to retain and score complete assignments
+  Time after          O(g^2 x 2^g) including Python set and path copies
+  Working memory      O(g x g!) -> O(g x 2^g) as an upper bound
+There are at most 2^8 = 256 distinct used-unit sets across all stages.
+Only two adjacent stages are held at a time. Fully interchangeable groups
+still use the existing date-based rule instead of this solver.

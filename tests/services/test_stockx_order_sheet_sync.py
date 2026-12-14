@@ -1,180 +1,398 @@
-from types import SimpleNamespace
+from decimal import Decimal
 
 import pytest
 
-from services.inventory_repository import InventoryRepository, InventoryUnitInput
+from services.inventory_repository import FieldChange, InventoryRepository, InventoryUnitInput
 from services.processed_order_repository import ProcessedOrderRepository
 from services.stockx_order_sheet_sync import (
     ACTIVE_PAYOUT_READY_STATUSES,
     HISTORICAL_COMPLETED_STATUS,
-    SOLD_STATUS,
-    SHEET_COLUMNS,
-    SheetColumns,
-    find_first_unsold_matching_row,
-    find_processed_row_needing_repair,
+    format_stockx_sale_date,
     history_lookback_dates,
     iter_payout_ready_orders,
     normalize_sheet_date,
     normalize_size,
     order_needs_detail,
     order_sheet_payload,
-    set_row_values,
     split_sheet_style_codes,
     stockx_search_url,
     stockx_platform,
     sheet_style_matches,
     sync_stockx_payout_ready_orders,
 )
+from services.stockx_selling import StockxReadError
+
+
+HEADERS = [
+    "Location", "Purchase Date", "Sale Date", "Status", "Platform", "Item Type", "Style Code",
+    "Product Name", "Size", "Price Paid", "Total Cost", "Payout", "Profit", "Margin", "Notes",
+    "Inventory ID", "Floor Override", "Order Number", "StockX Listing ID",
+]
+COLUMN = {name: index for index, name in enumerate(HEADERS)}
 
 
 class FakeSheet:
-    def __init__(self, rows):
+    """Cells by A1 address; ``fail_writes`` makes the next N writes raise."""
+
+    def __init__(self, rows, fail_writes=0):
         self.rows = [list(row) for row in rows]
-        self.updates = []
         self.batch_updates = []
+        self.options = []
+        self.fail_writes = fail_writes
 
     def get_all_values(self):
         return [list(row) for row in self.rows]
 
-    def update(self, values, range_name):
-        self.updates.append((range_name, values))
-        self._apply_cell_update(range_name, values[0][0])
+    def col_values(self, column):
+        return [row[column - 1] if len(row) >= column else "" for row in self.rows]
 
-    def batch_update(self, updates):
+    def batch_update(self, updates, **options):
+        if self.fail_writes:
+            self.fail_writes -= 1
+            raise RuntimeError("Sheets API 503")
         self.batch_updates.append(updates)
+        self.options.append(options)
         for update in updates:
-            self._apply_cell_update(update["range"], update["values"][0][0])
+            letters = "".join(c for c in update["range"] if c.isalpha())
+            number = int("".join(c for c in update["range"] if c.isdigit()))
+            column = 0
+            for c in letters:
+                column = column * 26 + ord(c) - 64
+            row = self.rows[number - 1]
+            row.extend([""] * (column - len(row)))
+            row[column - 1] = update["values"][0][0]
 
-    def _apply_cell_update(self, range_name, value):
-        row_number, column_number = parse_a1_cell(range_name)
-        while len(self.rows) < row_number:
-            self.rows.append([])
-        row = self.rows[row_number - 1]
-        while len(row) < column_number:
-            row.append("")
-        row[column_number - 1] = value
-
-    def cell(self, row_number, column_number):
-        if row_number > len(self.rows):
-            return SimpleNamespace(value="")
-        row = self.rows[row_number - 1]
-        if column_number > len(row):
-            return SimpleNamespace(value="")
-        return SimpleNamespace(value=row[column_number - 1])
+    def cell(self, inventory_id, header):
+        row = next(r for r in self.rows if r[COLUMN["Inventory ID"]] == inventory_id)
+        return row[COLUMN[header]]
 
 
-def parse_a1_cell(value):
-    letters = "".join(character for character in value if character.isalpha())
-    digits = "".join(character for character in value if character.isdigit())
-    column = 0
-    for character in letters:
-        column = column * 26 + (ord(character.upper()) - 64)
-    return int(digits), column
+class FakeReader:
+    """Single-listing reads: a dict, or an exception to raise."""
+
+    def __init__(self, listings=None):
+        self.listings = listings or {}
+        self.requests_made = 0
+
+    def listing(self, listing_id):
+        self.requests_made += 1
+        value = self.listings[listing_id]
+        if isinstance(value, Exception):
+            raise value
+        return value
 
 
-def test_sheet_columns_match_inventory_layout():
-    assert SHEET_COLUMNS == SheetColumns(
-        date_of_sale=3,
-        status=4,
-        platform=5,
-        style_code=7,
-        size=9,
-        payout=13,
-        profit=14,
-        data_start_row=1,
+def add_unit(repository, number, status, *, bought="01/01/2026", style="ZZ0014-902", size="7",
+             listing_id=None, price=20):
+    inventory_id = f"INV-{number:06d}"
+    repository.import_unit(
+        inventory_id,
+        InventoryUnitInput(
+            location="S2", purchase_date=bought, item_type="Footwear", style_code=style,
+            product_name="Shoe", size=size, cost=price, status=status,
+        ),
+        sheet_row=number + 1,
+    )
+    if listing_id:
+        repository.apply_field_changes(
+            {inventory_id: [FieldChange("stockx_listing_id", None, listing_id)]}, source="test"
+        )
+    return inventory_id
+
+
+def sheet_from(repository, order=None):
+    """A Sheet holding every unit, in ``order`` of inventory IDs when given."""
+
+    units = {unit.inventory_id: unit for unit in repository.list_units()}
+    rows = [HEADERS]
+    for inventory_id in order or sorted(units):
+        unit = units[inventory_id]
+        row = [""] * len(HEADERS)
+        for header, value in (
+            ("Purchase Date", unit.purchase_date), ("Status", unit.status),
+            ("Style Code", unit.style_code), ("Size", unit.size), ("Inventory ID", inventory_id),
+            ("StockX Listing ID", unit.stockx_listing_id or ""),
+        ):
+            row[COLUMN[header]] = value
+        rows.append(row)
+    return FakeSheet(rows)
+
+
+def sale(number, *, inventory_type="FLEX", style="ZZ0014-902", size="7",
+         created="2026-07-01T14:00:00.000Z", payout="120.55"):
+    return {
+        "orderNumber": number,
+        "createdAt": created,
+        "inventoryType": inventory_type,
+        "product": {"styleId": style, "productName": "Brand Shoe", "productId": "p-1"},
+        "variant": {"variantValue": size},
+        "payout": {"totalPayout": payout},
+    }
+
+
+def listing_status(status, order_number=None):
+    data = {"status": status}
+    if order_number:
+        data["order"] = {"orderNumber": order_number}
+    return data
+
+
+@pytest.fixture
+def repository(tmp_path):
+    return InventoryRepository(tmp_path / "inventory.db")
+
+
+def run(repository, sheet, orders, reader=None):
+    return sync_stockx_payout_ready_orders(
+        sheet=sheet,
+        orders=orders,
+        database_path=repository.database_path,
+        inventory_repository=repository,
+        listing_reader=reader or FakeReader(),
     )
 
 
-def test_find_first_unsold_matching_row_matches_style_and_size_then_skips_sold_rows():
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Payout"],
-        ["A", "2026-01-01", "2026-02-01", "", "", "Footwear", "QX1001-200", "Shoe", "10", "80"],
-        ["A", "2026-01-02", "", "", "", "Footwear", "QX1001-200", "Shoe", "10", ""],
-        ["A", "2026-01-03", "", "", "", "Footwear", "QX1001-200", "Shoe", "11", ""],
+def sold(result):
+    return {update.order_number: update.inventory_id for update in result.updated}
+
+
+def test_repeat_poll_reads_only_headers_and_never_loads_inventory(repository, monkeypatch):
+    unit = add_unit(repository, 1, "Sold")
+    repository.apply_field_changes({unit: [FieldChange("order_number", None, "linked")]}, source="test")
+    ProcessedOrderRepository(repository.database_path).add("processed")
+    sheet = sheet_from(repository)
+    sheet.row_values = lambda n: sheet.rows[n - 1]
+
+    def unexpected_read():
+        pytest.fail("repeat poll read all rows")
+
+    sheet.get_all_values = unexpected_read
+    monkeypatch.setattr(repository, "list_units", unexpected_read)
+    monkeypatch.setattr(repository, "list_units_without_order", unexpected_read)
+    result = run(repository, sheet, [sale("linked"), sale("processed"), sale("linked", payout="")])
+    assert result.already_processed == ["linked", "processed"]
+    assert result.missing_data == [{"order_number": "linked", "reason": "missing payout"}]
+
+
+def test_duplicate_orders_within_and_across_batches_sell_only_once(repository):
+    add_unit(repository, 1, "Consigned")
+    add_unit(repository, 2, "Consigned")
+    result = run(repository, sheet_from(repository), (sale("02-AAA") for _ in range(102)))
+    assert len(result.updated) == 1 and len(result.already_processed) == 101
+    assert repository.get("INV-000002").order_number is None
+
+
+def test_a_sale_is_saved_in_the_database_then_written_to_its_row_by_inventory_id(repository):
+    add_unit(repository, 1, "Consigned")
+    add_unit(repository, 2, "Consigned", style="ZZ0001-903")
+    # The unit's row is not where its sheet_row says: rows are found by ID.
+    sheet = sheet_from(repository, order=["INV-000002", "INV-000001"])
+
+    result = run(repository, sheet, [sale("02-AAA")])
+
+    unit = repository.get("INV-000001")
+    assert (unit.status, unit.sale_date, unit.payout, unit.platform, unit.order_number) == (
+        "Sold", "07/01/2026", Decimal("120.55"), "StockX Flex", "02-AAA",
+    )
+    assert unit.sheet_pending_fields is None
+    assert ProcessedOrderRepository(repository.database_path).list_order_numbers() == {"02-AAA"}
+    assert [sheet.cell("INV-000001", h) for h in ("Status", "Sale Date", "Payout", "Order Number")] == [
+        "Sold", "07/01/2026", "120.55", "02-AAA",
     ]
-    columns = SHEET_COLUMNS
+    assert sheet.cell("INV-000002", "Status") == "Consigned"
+    assert sheet.options == [{"value_input_option": "USER_ENTERED"}]
+    assert result.updated[0].profit == Decimal("120.55") - unit.total_cost
 
-    row_number = find_first_unsold_matching_row(rows, "qx1001-200", "M 10", columns)
 
-    assert row_number == 3
+def test_sale_dates_are_toronto_dates():
+    # 02:30 UTC on July 2 is 22:30 on July 1 in Toronto.
+    assert format_stockx_sale_date("2026-07-02T02:30:00Z") == "2026-07-01"
+    assert format_stockx_sale_date("2026-07-02T05:00:00Z") == "2026-07-02"
+
+
+def test_a_sale_goes_to_the_unit_whose_listing_sold(repository):
+    add_unit(repository, 1, "Consigned", listing_id="L-1")
+    add_unit(repository, 2, "Consigned", listing_id="L-2")
+    reader = FakeReader({"L-1": listing_status("ACTIVE"), "L-2": listing_status("MATCHED", "02-AAA")})
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA")], reader)
+
+    assert sold(result) == {"02-AAA": "INV-000002"}
+    assert result.updated[0].matched_by == "listing ID"
+    assert repository.get("INV-000001").status == "Consigned"
+
+
+@pytest.mark.parametrize(("inventory_type", "expected"), [("FLEX", "INV-000002"), ("STANDARD", "INV-000001")])
+def test_the_order_type_picks_the_status(repository, inventory_type, expected):
+    add_unit(repository, 1, "Inventory", bought="01/01/2026")
+    add_unit(repository, 2, "Consigned", bought="03/01/2026")
+
+    result = run(repository, sheet_from(repository), [sale("04-AAA", inventory_type=inventory_type)])
+
+    assert sold(result) == {"04-AAA": expected}
+    assert result.updated[0].status_note == ""
+
+
+def test_the_other_status_is_used_only_when_nothing_else_is_left_and_flagged(repository):
+    add_unit(repository, 1, "Inventory")
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA", inventory_type="FLEX")])
+
+    assert sold(result) == {"02-AAA": "INV-000001"}
+    assert result.updated[0].status_note == "was Inventory; check Status"
+
+
+def test_without_a_listing_match_the_earliest_purchase_is_sold(repository):
+    add_unit(repository, 1, "Consigned", bought="03/05/2026")
+    add_unit(repository, 2, "Consigned", bought="01/20/2026")
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA")])
+
+    assert sold(result) == {"02-AAA": "INV-000002"}
+    assert result.updated[0].matched_by == "style and size"
+
+
+def test_live_listings_are_skipped_and_a_gone_listing_frees_its_unit(repository):
+    add_unit(repository, 1, "Consigned", bought="01/01/2026", listing_id="L-1")
+    add_unit(repository, 2, "Consigned", bought="02/01/2026", listing_id="L-2")
+    add_unit(repository, 3, "Consigned", bought="03/01/2026", listing_id="L-3")
+    reader = FakeReader({
+        "L-1": listing_status("ACTIVE"),
+        "L-2": listing_status("DELETED"),
+        "L-3": listing_status("COMPLETED", "02-OTHER"),
+    })
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA")], reader)
+
+    assert sold(result) == {"02-AAA": "INV-000002"}
+
+
+def test_an_unreadable_listing_saves_nothing_and_retries(repository):
+    add_unit(repository, 1, "Consigned", listing_id="L-1")
+    add_unit(repository, 2, "Consigned")
+    reader = FakeReader({"L-1": StockxReadError("GET /selling/listings/L-1 returned 503")})
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA")], reader)
+
+    assert result.updated == []
+    assert "will retry" in result.unmatched[0]["reason"]
+    assert repository.get("INV-000002").status == "Consigned"
+    assert ProcessedOrderRepository(repository.database_path).list_order_numbers() == set()
+
+
+@pytest.mark.parametrize("status", ["On Hold", "Personal", "Sold", ""])
+def test_units_that_are_not_for_sale_never_receive_a_sale(repository, status):
+    add_unit(repository, 1, status or "Unknown")
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA")])
+
+    assert result.updated == []
+    assert result.unmatched[0]["reason"] == "no Inventory, Consigned or Pending unit of this style and size"
+
+
+def test_a_failed_sheet_write_is_retried_and_the_sale_is_never_recorded_twice(repository):
+    add_unit(repository, 1, "Consigned")
+    add_unit(repository, 2, "Consigned")
+    sheet = sheet_from(repository)
+    sheet.fail_writes = 1
+
+    first = run(repository, sheet, [sale("02-AAA")])
+
+    assert sold(first) == {"02-AAA": "INV-000001"} and first.updated[0].sheet_written is False
+    assert repository.get("INV-000001").sheet_pending_fields == "order_number,payout,platform,sale_date,status"
+    assert sheet.cell("INV-000001", "Status") == "Consigned"
+
+    second = run(repository, sheet, [sale("02-AAA")])
+
+    assert second.updated == [] and second.already_processed == ["02-AAA"]
+    assert list(second.sheet_retry.written) == ["INV-000001"]
+    assert sheet.cell("INV-000001", "Status") == "Sold"
+    assert repository.get("INV-000001").sheet_pending_fields is None
+    assert repository.get("INV-000002").status == "Consigned"
+
+
+def test_a_unit_changed_during_the_sync_is_retried(repository, monkeypatch):
+    add_unit(repository, 1, "Consigned")
+    monkeypatch.setattr(repository, "apply_field_changes", lambda *args, **kwargs: ([], ["INV-000001"]))
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA")])
+
+    assert result.updated == []
+    assert result.unmatched[0]["reason"] == "INV-000001 changed during the sync; will retry"
+
+
+def test_a_two_part_stockx_size_matches_the_unit_sizes_the_sheet_uses(repository):
+    vest = add_unit(repository, 1, "Inventory", style="ZZ0017-910", size="2/3XL")
+
+    result = run(repository, sheet_from(repository), [sale("04-AAA", inventory_type="STANDARD", style="ZZ0017-910", size="XXL/XXXL")])
+
+    assert sold(result) == {"04-AAA": vest}
+
+
+def test_a_missing_header_stops_the_sync_before_anything_is_saved(repository):
+    add_unit(repository, 1, "Consigned")
+    sheet = sheet_from(repository)
+    sheet.rows[0] = [header for header in HEADERS if header != "Payout"]
+
+    with pytest.raises(ValueError, match="Payout"):
+        run(repository, sheet, [sale("02-AAA")])
+
+    assert repository.get("INV-000001").status == "Consigned"
+
+
+def test_an_order_with_an_unreadable_payout_is_reported(repository):
+    add_unit(repository, 1, "Consigned")
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA", payout="n/a")])
+
+    assert result.missing_data == [{"order_number": "02-AAA", "reason": "missing payout"}]
+    assert repository.get("INV-000001").status == "Consigned"
 
 
 def test_style_code_matching_checks_each_slash_delimited_code():
-    combined = " QX1004-400 / QX1003-400 "
+    combined = " ZZ0002-910 / ZZ0005-910 "
 
-    assert split_sheet_style_codes(combined) == ("QX1004-400", "QX1003-400")
-    assert sheet_style_matches(combined, "qx1004-400")
-    assert sheet_style_matches(combined, "QX1003-400")
-    assert not sheet_style_matches(combined, "QX1004-01")
-    assert not sheet_style_matches(combined, "QX1005-400")
-
-
-def test_set_row_values_updates_working_snapshot_without_copying_all_rows():
-    rows = [["header"], ["old"]]
-
-    updated = set_row_values(rows, row_number=2, updates={1: "new", 3: "value"})
-
-    assert updated is rows
-    assert rows == [["header"], ["new", "", "value"]]
+    assert split_sheet_style_codes(combined) == ("ZZ0002-910", "ZZ0005-910")
+    assert sheet_style_matches(combined, "zz0002-910")
+    assert sheet_style_matches(combined, "ZZ0005-910")
+    assert not sheet_style_matches(combined, "ZZ0002-01")
+    assert not sheet_style_matches(combined, "ZZ0037-910")
 
 
-def test_unsold_row_matches_either_style_code_in_sheet_cell():
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Payout"],
-        ["A", "2026-01-01", "", "", "", "Footwear", "QX1004-400/QX1003-400", "Shoe", "10", ""],
-    ]
-
-    assert find_first_unsold_matching_row(rows, "QX1004-400", "10", SHEET_COLUMNS) == 2
-    assert find_first_unsold_matching_row(rows, "QX1003-400", "10", SHEET_COLUMNS) == 2
-
-
-def test_processed_row_repair_matches_either_style_code_in_sheet_cell():
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Payout"],
-        ["A", "2026-01-01", "2026-07-01", "Sold", "StockX", "Footwear", "QX1004-400/QX1003-400", "Shoe", "10", ""],
-    ]
-
-    assert (
-        find_processed_row_needing_repair(
-            rows,
-            style_code="QX1003-400",
-            size="10",
-            sale_date="2026-07-01",
-            platform="StockX",
-            columns=SHEET_COLUMNS,
-        )
-        == 2
-    )
+def test_style_codes_match_without_the_dash():
+    assert sheet_style_matches("ZZ0013-938", "ZZ0013938")
+    assert sheet_style_matches("ZZ0022-910", "ZZ0022910/ZZZZZ001-001")
+    assert not sheet_style_matches("ZZ0013-938", "ZZ0013939")
 
 
 def test_order_sheet_payload_extracts_fields_without_requiring_written_order_number():
     order = {
-        "orderNumber": "02-DEMO000001",
-        "createdAt": "2026-07-01T13:51:47.000Z",
+        "orderNumber": "02-SYN0000001",
+        "createdAt": "2026-07-01T14:00:00.000Z",
         "inventoryType": "FLEX",
-        "product": {"styleId": " qx1001-200 ", "productName": "Aether Trail Test"},
+        "product": {"styleId": " zz0004-913 ", "productName": "Brand Basic Test"},
         "variant": {"variantValue": "M 10.0"},
-        "payout": {"totalPayout": "76.81"},
+        "payout": {"totalPayout": "83.25"},
     }
 
     payload = order_sheet_payload(order)
 
     assert payload == {
-        "order_number": "02-DEMO000001",
-        "style_code": "QX1001-200",
+        "order_number": "02-SYN0000001",
+        "style_code": "ZZ0004-913",
         "size": "10",
         "sale_date": "2026-07-01",
-        "payout": 76.81,
+        "payout": 83.25,
         "platform": "StockX Flex",
-        "product_name": "Aether Trail Test",
-        "stockx_url": "https://stockx.com/search?s=QX1001-200",
+        "product_name": "Brand Basic Test",
+        "stockx_url": "https://stockx.com/search?s=ZZ0004-913",
     }
 
 
 def test_stockx_platform_maps_standard_and_flex():
     assert stockx_platform("STANDARD", "123-456") == "StockX"
-    assert stockx_platform("FLEX", "02-DEMO000001") == "StockX Flex"
-    assert stockx_platform(None, "02-DEMO000001") == "StockX Flex"
+    assert stockx_platform("FLEX", "02-SYN0000001") == "StockX Flex"
+    assert stockx_platform(None, "02-SYN0000001") == "StockX Flex"
 
 
 def test_normalize_size_handles_common_stockx_size_formats():
@@ -190,15 +408,15 @@ def test_normalize_sheet_date_handles_sheet_and_stockx_formats():
 
 
 def test_stockx_search_url_uses_style_code():
-    assert stockx_search_url(" qx1001-200 ") == "https://stockx.com/search?s=QX1001-200"
+    assert stockx_search_url(" zz0004-913 ") == "https://stockx.com/search?s=ZZ0004-913"
     assert stockx_search_url("") == ""
 
 
 def test_order_needs_detail_only_when_required_list_fields_are_missing():
     complete_order = {
-        "product": {"styleId": "QX1001-200"},
+        "product": {"styleId": "ZZ0004-913"},
         "variant": {"variantValue": "10"},
-        "payout": {"totalPayout": "76.81"},
+        "payout": {"totalPayout": "83.25"},
     }
 
     assert order_needs_detail(complete_order) is False
@@ -213,29 +431,29 @@ def test_iter_payout_ready_orders_reconciles_active_and_recent_history(monkeypat
 
     complete_pending = {
         "orderNumber": "pending-1",
-        "product": {"styleId": "QX1001-200"},
+        "product": {"styleId": "ZZ0004-913"},
         "variant": {"variantValue": "10"},
-        "payout": {"totalPayout": "76.81"},
+        "payout": {"totalPayout": "83.25"},
     }
     completed_needing_detail = {"orderNumber": "completed-1"}
     active_needing_detail = {"orderNumber": "active-detail-1"}
     active_detail = {
         "orderNumber": "active-detail-1",
-        "createdAt": "2026-07-09T13:51:47.000Z",
-        "product": {"styleId": "QX2006-100"},
+        "createdAt": "2026-07-09T14:00:00.000Z",
+        "product": {"styleId": "ZZ0040-903"},
         "variant": {"variantValue": "8"},
         "payout": {"totalPayout": "88"},
     }
     duplicate_history = {
         "orderNumber": "completed-1",
-        "createdAt": "2026-07-08T13:51:47.000Z",
-        "product": {"styleId": "QX1009-800"},
+        "createdAt": "2026-07-08T14:00:00.000Z",
+        "product": {"styleId": "ZZ0009-906"},
         "variant": {"variantValue": "9.5"},
         "payout": {"totalPayout": "102.25"},
     }
     new_history = {
         "orderNumber": "history-1",
-        "product": {"styleId": "QX2007-612"},
+        "product": {"styleId": "ZZ0018-930"},
         "variant": {"variantValue": "11"},
         "payout": {"totalPayout": "140"},
     }
@@ -293,186 +511,36 @@ def test_history_lookback_dates_returns_bounded_window():
     assert from_date <= to_date
 
 
-def test_sync_updates_matching_row_and_persists_processed_order_state(tmp_path):
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Original Price", "Price Paid", "Total", "Payout", "Profit"],
-        ["A", "2026-01-01", "", "", "", "Footwear", "QX1001-200", "Shoe", "10", "120", "55", "", "", "21.81"],
-    ]
-    sheet = FakeSheet(rows)
-    database_path = tmp_path / "sync.db"
-    orders = [
-        {
-            "orderNumber": "100000001-100000002",
-            "createdAt": "2026-07-01T13:51:47.000Z",
-            "inventoryType": "STANDARD",
-            "product": {"styleId": "QX1001-200", "productName": "Aether Trail Test"},
-            "variant": {"variantValue": "10"},
-            "payout": {"totalPayout": "76.81"},
-        }
-    ]
+@pytest.mark.parametrize("response", [{}, listing_status(""), listing_status("PENDING_REVIEW")])
+def test_a_blank_or_unknown_listing_status_holds_the_sale_and_retries(repository, response):
+    add_unit(repository, 1, "Consigned", listing_id="L-1")
+    add_unit(repository, 2, "Consigned")
+    reader = FakeReader({"L-1": response})
 
-    result = sync_stockx_payout_ready_orders(
-        sheet=sheet,
-        orders=orders,
-        database_path=database_path,
-    )
-
-    assert len(result.updated) == 1
-    assert result.updated[0].row_number == 2
-    assert result.updated[0].status == SOLD_STATUS
-    assert result.updated[0].profit == "21.81"
-    assert result.updated[0].product_name == "Aether Trail Test"
-    assert result.updated[0].stockx_url == "https://stockx.com/search?s=QX1001-200"
-    assert sheet.batch_updates == [
-        [
-            {"range": "D2", "values": [["Sold"]]},
-            {"range": "E2", "values": [["StockX"]]},
-            {"range": "M2", "values": [[76.81]]},
-            {"range": "C2", "values": [["2026-07-01"]]},
-        ]
-    ]
-    assert ProcessedOrderRepository(database_path).list_order_numbers() == {"100000001-100000002"}
-
-
-def test_sync_includes_inventory_id_and_updates_sqlite_status(tmp_path):
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Original Price", "Price Paid", "Total", "Payout", "Profit", "Inventory ID"],
-        ["A", "2026-01-01", "", "Pending", "", "Footwear", "QX1001-200", "Shoe", "10", "120", "55", "", "", "21.81", "INV-000001"],
-    ]
-    sheet = FakeSheet(rows)
-    repository = InventoryRepository(tmp_path / "inventory.db")
-    repository.import_unit(
-        "INV-000001",
-        InventoryUnitInput(
-            location="A",
-            purchase_date="2026-01-01",
-            item_type="Footwear",
-            style_code="QX1001-200",
-            product_name="Shoe",
-            size="10",
-            cost=55,
-        ),
-        sheet_row=2,
-    )
-
-    result = sync_stockx_payout_ready_orders(
-        sheet=sheet,
-        orders=[
-            {
-                "orderNumber": "with-inventory-id",
-                "createdAt": "2026-07-01T13:51:47.000Z",
-                "inventoryType": "STANDARD",
-                "product": {"styleId": "QX1001-200", "productName": "Aether Trail Test"},
-                "variant": {"variantValue": "10"},
-                "payout": {"totalPayout": "76.81"},
-            }
-        ],
-        database_path=repository.database_path,
-        inventory_repository=repository,
-    )
-
-    assert result.updated[0].inventory_id == "INV-000001"
-    assert repository.get("INV-000001").status == SOLD_STATUS
-
-
-def test_sync_persists_each_successful_order_before_later_failure(tmp_path):
-    class FailingSecondBatchSheet(FakeSheet):
-        def batch_update(self, updates):
-            if self.batch_updates:
-                raise RuntimeError("sheet update failed")
-            super().batch_update(updates)
-
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Original Price", "Price Paid", "Total", "Payout", "Profit"],
-        ["A", "2026-01-01", "", "", "", "Footwear", "QX1001-200", "Shoe", "10", "120", "55", "", "", "21.81"],
-        ["A", "2026-01-02", "", "", "", "Footwear", "QX1009-800", "Shoe", "9.5", "150", "55", "", "", "47.25"],
-    ]
-    sheet = FailingSecondBatchSheet(rows)
-    database_path = tmp_path / "sync.db"
-    orders = [
-        {
-            "orderNumber": "first-order",
-            "createdAt": "2026-07-01T13:51:47.000Z",
-            "inventoryType": "STANDARD",
-            "product": {"styleId": "QX1001-200", "productName": "Aether Trail Test"},
-            "variant": {"variantValue": "10"},
-            "payout": {"totalPayout": "76.81"},
-        },
-        {
-            "orderNumber": "second-order",
-            "createdAt": "2026-07-01T13:51:47.000Z",
-            "inventoryType": "STANDARD",
-            "product": {"styleId": "QX1009-800", "productName": "Aether Trail Test 2"},
-            "variant": {"variantValue": "9.5"},
-            "payout": {"totalPayout": "102.25"},
-        },
-    ]
-
-    with pytest.raises(RuntimeError):
-        sync_stockx_payout_ready_orders(
-            sheet=sheet,
-            orders=orders,
-            database_path=database_path,
-        )
-
-    assert ProcessedOrderRepository(database_path).list_order_numbers() == {"first-order"}
-
-
-def test_sync_skips_previously_processed_order(tmp_path):
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Payout"],
-        ["A", "2026-01-01", "", "", "", "Footwear", "QX1001-200", "Shoe", "10", ""],
-    ]
-    sheet = FakeSheet(rows)
-    database_path = tmp_path / "sync.db"
-    ProcessedOrderRepository(database_path).add("100000001-100000002")
-
-    result = sync_stockx_payout_ready_orders(
-        sheet=sheet,
-        orders=[
-            {
-                "orderNumber": "100000001-100000002",
-                "createdAt": "2026-07-01T13:51:47.000Z",
-                "inventoryType": "STANDARD",
-                "product": {"styleId": "QX1001-200"},
-                "variant": {"variantValue": "10"},
-                "payout": {"totalPayout": "76.81"},
-            }
-        ],
-        database_path=database_path,
-    )
+    result = run(repository, sheet_from(repository), [sale("02-AAA")], reader)
 
     assert result.updated == []
-    assert result.already_processed == ["100000001-100000002"]
-    assert sheet.updates == []
+    assert "does not recognize; will retry" in result.unmatched[0]["reason"]
+    assert repository.get("INV-000001").status == "Consigned"
+    assert repository.get("INV-000002").status == "Consigned"
 
 
-def test_sync_repairs_blank_payout_for_previously_processed_order(tmp_path):
-    rows = [
-        ["Location", "DOP", "Date of Sale", "Status", "Platform", "Type", "Style Code", "Name", "Size", "Original Price", "Price Paid", "Total", "Payout", "Profit"],
-        ["A", "2026-01-01", "07/01/2026", "Sold", "StockX", "Footwear", "QX1001-200", "Shoe", "10", "76.81", "55", "", "", "21.81"],
-    ]
-    sheet = FakeSheet(rows)
-    database_path = tmp_path / "sync.db"
-    ProcessedOrderRepository(database_path).add("100000001-100000002")
+@pytest.mark.parametrize("status", ["INACTIVE", "DELETED", "CANCELED"])
+def test_only_an_explicitly_inactive_listing_frees_its_unit(repository, status):
+    add_unit(repository, 1, "Consigned", listing_id="L-1")
+    reader = FakeReader({"L-1": listing_status(status)})
 
-    result = sync_stockx_payout_ready_orders(
-        sheet=sheet,
-        orders=[
-            {
-                "orderNumber": "100000001-100000002",
-                "createdAt": "2026-07-01T13:51:47.000Z",
-                "inventoryType": "STANDARD",
-                "product": {"styleId": "QX1001-200", "productName": "Aether Trail Test"},
-                "variant": {"variantValue": "10"},
-                "payout": {"totalPayout": "76.81"},
-            }
-        ],
-        database_path=database_path,
-    )
+    result = run(repository, sheet_from(repository), [sale("02-AAA")], reader)
 
-    assert len(result.updated) == 1
-    assert result.already_processed == []
-    assert sheet.rows[1][12] == 76.81
-    assert sheet.rows[1][9] == "76.81"
-    assert sheet.batch_updates[0][2] == {"range": "M2", "values": [[76.81]]}
+    assert sold(result) == {"02-AAA": "INV-000001"}
+
+
+def test_a_unit_on_identity_hold_never_receives_a_sale(repository):
+    from services.inventory_repository import FieldChange
+
+    held = add_unit(repository, 1, "Consigned")
+    repository.apply_field_changes({held: [FieldChange("identity_hold", None, "on another shoe's row")]}, source="test")
+
+    result = run(repository, sheet_from(repository), [sale("02-AAA")], FakeReader({}))
+
+    assert result.updated == [] and repository.get(held).status == "Consigned"

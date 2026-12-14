@@ -12,7 +12,7 @@ resource "aws_security_group" "database" {
 
 resource "aws_vpc_security_group_egress_rule" "ecs_https" {
   security_group_id = aws_security_group.ecs.id
-  description       = "HTTPS to Discord, StockX, Google, and AWS services."
+  description       = "HTTPS to StockX, Google, browser push providers, and AWS services."
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
   from_port         = 443

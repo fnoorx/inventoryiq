@@ -1,5 +1,8 @@
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -7,7 +10,8 @@ import pytest
 from botocore.exceptions import ClientError
 from dotenv import dotenv_values
 
-from services import credentials
+from services import credentials, stockx
+from services.stockx_selling import StockxSellingReader
 from utils import stockx_api
 
 
@@ -25,12 +29,6 @@ def isolated_credentials(monkeypatch):
     })
 
 
-@pytest.fixture
-def dotenv_enabled():
-    # conftest disables .env loading suite-wide; these tests exercise it on a temporary file.
-    os.environ.pop("PYTHON_DOTENV_DISABLED", None)
-
-
 def aws_backend(monkeypatch, application=None, tokens=None):
     monkeypatch.setenv("CREDENTIALS_BACKEND", "aws")
     monkeypatch.setenv("APPLICATION_SECRET_ARN", "application-test")
@@ -39,7 +37,7 @@ def aws_backend(monkeypatch, application=None, tokens=None):
     monkeypatch.setenv("DATABASE_NAME", "inventoryiq")
     monkeypatch.setenv("DATABASE_SECRET_ARN", "database-test")
     values = {
-        "application-test": application if application is not None else {"DISCORD_TOKEN": "discord-test"},
+        "application-test": application if application is not None else {"STOCKX_API_KEY": "application-test-key"},
         "stockx-test": tokens if tokens is not None else {"access_token": "old-access", "refresh_token": "old-refresh"},
     }
 
@@ -84,21 +82,21 @@ def test_new_database_connections_read_rotated_credentials(monkeypatch):
         engine.dispose()
 
 
-def test_local_loading_preserves_explicit_environment(tmp_path, monkeypatch, dotenv_enabled):
+def test_local_loading_preserves_explicit_environment(tmp_path, monkeypatch):
     env_path = tmp_path / ".env"
-    env_path.write_text("DISCORD_TOKEN=file-token\nSHEET_ID=test-sheet\n", encoding="utf-8")
-    monkeypatch.setenv("DISCORD_TOKEN", "injected-token")
+    env_path.write_text("STOCKX_API_KEY=file-token\nCATALOG_USERNAME=test-user\n", encoding="utf-8")
+    monkeypatch.setenv("STOCKX_API_KEY", "injected-token")
 
     credentials.load_credentials(env_path)
 
-    assert os.environ["DISCORD_TOKEN"] == "injected-token"
-    assert os.environ["SHEET_ID"] == "test-sheet"
+    assert os.environ["STOCKX_API_KEY"] == "injected-token"
+    assert os.environ["CATALOG_USERNAME"] == "test-user"
     credentials.boto3.client.assert_not_called()
 
 
-def test_local_tokens_survive_reload_without_changing_other_settings(tmp_path, dotenv_enabled):
+def test_local_tokens_survive_reload_without_changing_other_settings(tmp_path):
     env_path = tmp_path / ".env"
-    env_path.write_text("DISCORD_TOKEN=untouched\nSTOCKX_ACCESS_TOKEN=old\nSTOCKX_REFRESH_TOKEN=old\n", encoding="utf-8")
+    env_path.write_text("STOCKX_API_KEY=untouched\nSTOCKX_ACCESS_TOKEN=old\nSTOCKX_REFRESH_TOKEN=old\n", encoding="utf-8")
 
     credentials.save_stockx_tokens("new-access", "new-refresh", env_path)
     os.environ.pop("STOCKX_ACCESS_TOKEN")
@@ -107,22 +105,48 @@ def test_local_tokens_survive_reload_without_changing_other_settings(tmp_path, d
     assert credentials.load_stockx_tokens(env_path) == {
         "access_token": "new-access", "refresh_token": "new-refresh",
     }
-    assert dotenv_values(env_path)["DISCORD_TOKEN"] == "untouched"
+    assert dotenv_values(env_path)["STOCKX_API_KEY"] == "untouched"
     credentials.boto3.client.assert_not_called()
 
 
 def test_aws_application_loads_multiline_key_without_reading_dotenv(monkeypatch, tmp_path):
-    values = {"DISCORD_TOKEN": "aws-token", "GOOGLE_CREDS_PRIVATE_KEY": "test\nprivate-key\n"}
+    values = {"STOCKX_API_KEY": "aws-token", "GOOGLE_CREDS_PRIVATE_KEY": "test\nprivate-key\n"}
     client, _ = aws_backend(monkeypatch, application=values)
     env_path = tmp_path / ".env"
-    env_path.write_text("DISCORD_TOKEN=stale-local\n", encoding="utf-8")
+    env_path.write_text("STOCKX_API_KEY=stale-local\n", encoding="utf-8")
     monkeypatch.setattr(credentials, "load_dotenv", Mock(side_effect=AssertionError("AWS read .env")))
 
     credentials.load_credentials(env_path)
 
-    assert os.environ["DISCORD_TOKEN"] == "aws-token"
+    assert os.environ["STOCKX_API_KEY"] == "aws-token"
     assert os.environ["GOOGLE_CREDS_PRIVATE_KEY"] == "test\nprivate-key\n"
     client.get_secret_value.assert_called_once_with(SecretId="application-test")
+
+
+def test_selling_reader_uses_aws_api_key_loaded_after_import(monkeypatch):
+    aws_backend(monkeypatch, application={"STOCKX_API_KEY": "late-aws-key"})
+    monkeypatch.setattr(stockx, "get_valid_access_token", lambda: "test-access")
+    response = SimpleNamespace(status_code=200, json=lambda: {"listings": []})
+    get = Mock(return_value=response)
+    reader = StockxSellingReader(max_requests=1, get=get)
+    assert "STOCKX_API_KEY" not in os.environ
+
+    credentials.load_credentials()
+
+    assert reader.active_listings() == []
+    assert get.call_args.kwargs["headers"] == {
+        "Authorization": "Bearer test-access", "x-api-key": "late-aws-key",
+    }
+
+
+def test_existing_application_secret_ignores_retired_token_field(monkeypatch):
+    aws_backend(monkeypatch, application={"DISCORD_TOKEN": "retired", "STOCKX_API_KEY": "key"})
+    monkeypatch.delenv("DISCORD_TOKEN", raising=False)
+
+    credentials.load_credentials()
+
+    assert "DISCORD_TOKEN" not in os.environ
+    assert os.environ["STOCKX_API_KEY"] == "key"
 
 
 def test_aws_rotated_tokens_survive_a_simulated_restart(monkeypatch, tmp_path, capsys):
@@ -175,13 +199,13 @@ def test_aws_read_denied_does_not_fall_back_to_local_credentials(monkeypatch, tm
         {"Error": {"Code": "AccessDeniedException", "Message": "sensitive-response"}}, "GetSecretValue",
     )
     env_path = tmp_path / ".env"
-    env_path.write_text("DISCORD_TOKEN=local-fallback\n", encoding="utf-8")
+    env_path.write_text("STOCKX_API_KEY=local-fallback\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="Unable to read AWS secret") as failure:
         credentials.load_credentials(env_path)
 
     assert "sensitive-response" not in str(failure.value)
-    assert "DISCORD_TOKEN" not in os.environ
+    assert "STOCKX_API_KEY" not in os.environ
 
 
 def test_aws_write_denied_does_not_report_success_or_write_dotenv(monkeypatch, tmp_path, capsys):
@@ -203,7 +227,7 @@ def test_aws_write_denied_does_not_report_success_or_write_dotenv(monkeypatch, t
     assert "stored" not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("payload", ["[]", '{"DISCORD_TOKEN": 123}', "invalid-secret-json"])
+@pytest.mark.parametrize("payload", ["[]", '{"STOCKX_API_KEY": 123}', "invalid-secret-json"])
 def test_malformed_aws_secret_is_rejected_without_values_in_error(monkeypatch, payload):
     client, _ = aws_backend(monkeypatch)
     client.get_secret_value.side_effect = None
@@ -257,3 +281,18 @@ def test_stockx_error_body_is_not_logged(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "401" in output
     assert "sensitive-response-body" not in output
+
+
+def test_direct_oauth_helper_can_import_credentials_module(monkeypatch, tmp_path):
+    monkeypatch.setenv("CREDENTIALS_BACKEND", "aws")
+    monkeypatch.setenv("NGROK_URL", "")
+    helper = Path(stockx_api.__file__).resolve()
+
+    result = subprocess.run(
+        [sys.executable, str(helper)], cwd=tmp_path, env=dict(os.environ),
+        capture_output=True, text=True, timeout=15,
+    )
+
+    assert result.returncode != 0
+    assert "Missing STOCKX_CLIENT_ID, STOCKX_CLIENT_SECRET, or NGROK_URL" in result.stderr
+    assert "ModuleNotFoundError" not in result.stderr

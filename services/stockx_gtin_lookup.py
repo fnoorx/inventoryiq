@@ -6,11 +6,9 @@ import argparse
 from dataclasses import asdict, dataclass
 import json
 import re
+from urllib.parse import quote_plus
 
-from services.sizes import normalize_size
-from services.stockx import BASE_URL, get_json, get_product_details, stockx_product_url
-from utils.stockx_api import ensure_valid_token
-from utils.text import clean_text
+from utils.size_normalization import normalize_size
 
 
 @dataclass
@@ -34,19 +32,21 @@ class StockxGtinLookupResult:
     size_matches_expected: bool | None = None
 
 
-def lookup_gtin(gtin: str, expected_size: str | None = None) -> StockxGtinLookupResult | None:
+def lookup_gtin(gtin: str, expected_size: str | None = None, *, read_json=None) -> StockxGtinLookupResult | None:
     normalized_gtin = normalize_gtin(gtin)
     if not normalized_gtin:
         raise ValueError("GTIN/UPC is required")
 
-    variant = get_variant_by_gtin(normalized_gtin)
+    variant = (read_json(f"/catalog/products/variants/gtins/{normalized_gtin}")
+               if read_json is not None else get_variant_by_gtin(normalized_gtin))
     if not variant:
         return None
 
     product = {}
     product_id = clean_text(variant.get("productId"))
     if product_id:
-        product = get_product_details(product_id) or {}
+        product = (read_json(f"/catalog/products/{product_id}")
+                   if read_json is not None else get_product(product_id)) or {}
 
     return build_lookup_result(
         gtin=normalized_gtin,
@@ -57,10 +57,31 @@ def lookup_gtin(gtin: str, expected_size: str | None = None) -> StockxGtinLookup
 
 
 def get_variant_by_gtin(gtin: str) -> dict | None:
-    return get_json(
+    from services.stockx import BASE_URL, get_headers, print_stockx_error, stockx_get
+
+    response = stockx_get(
         f"{BASE_URL}/catalog/products/variants/gtins/{gtin}",
-        f"Error fetching StockX variant for GTIN {gtin}",
+        headers=get_headers(),
     )
+    if response.status_code == 200:
+        return response.json()
+
+    print_stockx_error(f"Error fetching StockX variant for GTIN {gtin}", response)
+    return None
+
+
+def get_product(product_id: str) -> dict | None:
+    from services.stockx import BASE_URL, get_headers, print_stockx_error, stockx_get
+
+    response = stockx_get(
+        f"{BASE_URL}/catalog/products/{product_id}",
+        headers=get_headers(),
+    )
+    if response.status_code == 200:
+        return response.json()
+
+    print_stockx_error(f"Error fetching StockX product {product_id}", response)
+    return None
 
 
 def build_lookup_result(
@@ -89,7 +110,7 @@ def build_lookup_result(
         brand=clean_text(product.get("brand")),
         style_id=clean_text(product.get("styleId")).upper(),
         product_type=clean_text(product.get("productType")),
-        stockx_url=stockx_product_url(product, product.get("styleId") or ""),
+        stockx_url=product_url(product),
         is_flex_eligible=variant.get("isFlexEligible"),
         is_direct_eligible=variant.get("isDirectEligible"),
         gtins=variant.get("gtins") or [],
@@ -131,6 +152,18 @@ def format_lookup_result(result: StockxGtinLookupResult) -> str:
     return "\n".join(lines)
 
 
+def product_url(product: dict) -> str:
+    url_key = clean_text(product.get("urlKey"))
+    if url_key:
+        return f"https://stockx.com/{url_key}"
+
+    style_id = clean_text(product.get("styleId"))
+    if style_id:
+        return f"https://stockx.com/search?s={quote_plus(style_id)}"
+
+    return ""
+
+
 def format_gtins(gtins: list[dict]) -> str:
     values = []
     for gtin in gtins:
@@ -155,6 +188,12 @@ def normalize_gtin(value) -> str:
     return re.sub(r"\s+", "", clean_text(value))
 
 
+def clean_text(value) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Lookup StockX product variant details by UPC/GTIN without writing to Sheets."
@@ -173,6 +212,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    from utils.stockx_api import ensure_valid_token
+
     args = parse_args()
     ensure_valid_token()
     result = lookup_gtin(args.gtin, expected_size=args.expected_size)

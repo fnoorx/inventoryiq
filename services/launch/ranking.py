@@ -1,15 +1,14 @@
-"""Launch-candidate selection, ROI ranking, and budget knapsack logic."""
-
-from services.pricing import calculate_roi
+"""LAUNCH candidate selection, ROI ranking, and budget knapsack logic."""
 
 from .models import LaunchCandidate, LaunchRankingResult
 
 
 def build_launch_candidates(checks, profitable_only=True):
-    """Collapse each checked product to its single best size.
+    """Layer 2: collapse each checked product to its best single size.
 
-    One candidate per product keeps the ranking and knapsack from recommending
-    the same shoe several times just because several sizes are available.
+    The result is intentionally one candidate (size) per product. This keeps
+    ranking/knapsack logic from recommending the same shoe multiple times just
+    because several sizes are available.
     """
 
     candidates = []
@@ -22,7 +21,10 @@ def build_launch_candidates(checks, profitable_only=True):
             LaunchCandidate(
                 product=check.product,
                 size_check=size_check,
-                roi=calculate_roi(size_check.profit, check.product.real_price),
+                roi=calculate_roi(
+                    profit=size_check.profit,
+                    real_price=check.product.real_price,
+                ),
             )
         )
 
@@ -45,7 +47,11 @@ def best_size_check(size_checks, profitable_only=True):
 
 
 def rank_candidates(candidates, budget=None):
-    """Rank by ROI, or choose the best 0/1 knapsack combination within a budget."""
+    """Layer 3 entry point.
+
+    Mode 1: no budget -> rank by ROI.
+    Mode 2: budget exists -> choose best 0/1 knapsack combination.
+    """
 
     candidates = list(candidates)
     if budget is None:
@@ -54,7 +60,10 @@ def rank_candidates(candidates, budget=None):
 
 
 def rank_candidates_by_roi(candidates):
-    """Sort candidates by return on real checkout cost, highest first."""
+    """Mode 1: sort candidates by true ROI from highest to lowest.
+
+    ROI here means return on cost: profit / real_price.
+    """
 
     valid_candidates = []
 
@@ -70,7 +79,7 @@ def rank_candidates_by_roi(candidates):
 
 
 def rank_candidates_by_budget(candidates, budget):
-    """0/1 knapsack over one candidate per product, in integer cents."""
+    """Mode 2: 0/1 knapsack over one candidate per product."""
 
     candidates = list(candidates)
     budget_cents = money_to_cents(budget)
@@ -150,3 +159,11 @@ def money_to_cents(value):
     if value is None:
         return None
     return int(round(value * 100))
+
+
+def calculate_roi(profit, real_price):
+    """Return true ROI: profit divided by real checkout cost."""
+
+    if profit is None or real_price in (None, 0):
+        return None
+    return round(profit / real_price, 4)

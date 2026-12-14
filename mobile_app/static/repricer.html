@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <title>InventoryIQ · Repricer history</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('repricer.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main>
+
+    <div class="intro"><h1>Repricer history</h1><p id="repricer-intro">Test runs.</p></div>
+
+    <section class="card">
+      <div class="section-heading"><h2 id="repricer-status-heading">Status</h2><button id="repricer-refresh" class="utility-icon" type="button" aria-label="Refresh repricer status" title="Refresh repricer status">{{ icon("refresh") }}</button></div>
+      <p id="repricer-status" class="status" role="status" aria-live="polite">Loading…</p>
+      <p id="repricer-scope-note" class="small-note">Test data only.</p>
+      <div id="repricer-controls" class="purchase-form" hidden>
+        <button id="repricer-ghost" class="primary" type="button" disabled>Run Ghost</button>
+        <p class="small-note">Report only; nothing changes.</p>
+        <button id="repricer-start" class="secondary" type="button" disabled>Enable</button>
+        <button id="repricer-stop" class="secondary" type="button" disabled>Stop</button>
+        <button id="repricer-run" class="primary" type="button" disabled>Run</button>
+        <p class="small-note">Logs decisions only; no prices change.</p>
+      </div>
+      <p id="repricer-action-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="card">
+      <h2>Runs</h2>
+      <p id="repricer-runs-note" class="small-note">Last 10 · CAD</p>
+      <ol id="repricer-runs" class="history activity-list"></ol>
+    </section>
+    <section id="repricer-report" class="card repricer-report" aria-labelledby="repricer-report-heading" hidden>
+      <h2 id="repricer-report-heading" tabindex="-1">Decisions</h2>
+      <p id="repricer-report-status" class="status" role="status" aria-live="polite"></p>
+      <ol id="repricer-decisions" class="history activity-list"></ol>
+      <button id="repricer-more" class="secondary" type="button" hidden>Load more</button>
+    </section>
+  </main>
+</body>
+</html>

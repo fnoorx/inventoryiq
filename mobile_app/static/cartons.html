@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Cartons</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('cartons.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main>
+
+    <div class="intro"><h1>Cartons</h1></div>
+
+    <p id="cartons-status" class="status" role="status" aria-live="polite">Loading…</p>
+    <section id="cartons-controls" hidden>
+      <section class="card" aria-labelledby="new-carton-title">
+        <h2 id="new-carton-title">New carton</h2>
+        <label for="carton-label">Carton name</label>
+        <input id="carton-label" type="text" maxlength="80" autocomplete="off" placeholder="For example, shelf A box 1">
+        <button id="carton-create" class="primary" type="button">Create carton</button>
+
+      </section>
+      <section class="card" aria-labelledby="carton-list-title">
+        <div class="section-heading"><h2 id="carton-list-title">Saved cartons</h2><button id="carton-refresh" class="utility-icon" type="button" aria-label="Refresh cartons" title="Refresh cartons">{{ icon("refresh") }}</button></div>
+        <ul id="carton-list" class="history"></ul>
+      </section>
+      <section id="carton-detail" class="card" aria-labelledby="carton-detail-title" hidden>
+        <h2 id="carton-detail-title" tabindex="-1">Edit carton</h2>
+        <p id="carton-edit-status" class="status" role="status"></p>
+        <label for="carton-edit-name">Carton name</label>
+        <input id="carton-edit-name" type="text" maxlength="80" autocomplete="off">
+        <div class="button-row">
+          <button id="carton-rename" class="secondary" type="button">Save name</button>
+          <button id="carton-close" class="secondary" type="button">Done</button>
+        </div>
+        <ul id="carton-items" class="history"></ul>
+        <section id="carton-packing-controls" aria-labelledby="carton-pairs-title">
+          <h3 id="carton-pairs-title">Available pairs</h3>
+          <p class="small-note">Tap a pair to add it.</p>
+          <div class="product-picker">
+            <input id="carton-pair-search" type="search" maxlength="200" autocomplete="off"
+                   aria-label="Search available pairs" placeholder="Search name, size or style">
+          </div>
+          <p id="carton-pair-status" class="small-note" role="status"></p>
+          <div id="carton-pair-scroll" class="product-matches" tabindex="0" role="region" aria-label="Available pairs">
+            <div id="carton-pair-list" class="carton-pair-list"></div>
+            <button id="carton-pair-more" class="secondary" type="button" hidden>Load more pairs</button>
+          </div>
+          <button id="carton-pair-retry" class="secondary" type="button" hidden>Retry</button>
+        </section>
+
+      </section>
+    </section>
+  </main>
+</body>
+</html>

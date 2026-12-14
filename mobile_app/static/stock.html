@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Inventory</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('stock.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('attention.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main class="inventory-page">
+
+    <div class="intro"><h1>Inventory</h1></div>
+    <a id="attention-link" class="attention-pill" href="/activity?view=attention" hidden>Needs attention <span id="attention-count" class="count">0</span></a>
+    <section class="card" aria-labelledby="stock-title">
+      <h2 id="stock-title" class="visually-hidden">Search</h2>
+      <form id="stock-search" class="purchase-form">
+        <label class="stock-query"><span class="visually-hidden">Search</span><input name="query" type="search" maxlength="200" placeholder="Product, style, size, ID…"></label>
+        <button class="utility-icon" type="submit" aria-label="Refresh inventory" title="Refresh inventory">{{ icon("refresh") }}</button>
+        <details class="stock-filters">
+          <summary>{{ icon("filter") }}<span>Filters</span><span id="stock-filter-count" class="count" hidden></span></summary>
+          <div class="stock-filter-fields">
+            <label>View<select name="view"><option value="active">In stock</option><option value="all">Everything</option></select></label>
+            <label>Status<select name="status"><option value="">All statuses</option></select></label>
+          </div>
+        </details>
+      </form>
+      <p id="stock-status" class="status" role="status" aria-live="polite"></p>
+      <ul id="stock-mobile-list" class="stock-mobile-list" aria-label="Inventory results"></ul>
+      <div id="stock-scrollbar" class="stock-grid-scrollbar" role="region" aria-label="Scroll inventory columns" tabindex="0" hidden><div id="stock-scrollbar-width"></div></div>
+      <div class="stock-grid-scroll" role="region" aria-label="Inventory results" tabindex="0">
+        <table class="stock-grid"><colgroup><col class="column-product"><col class="column-style"><col class="column-size"><col class="column-status"><col class="column-location"><col class="column-cost"><col class="column-date"><col class="column-id"></colgroup><thead><tr><th>Product</th><th>Style</th><th>Size</th><th>Status</th><th>Location</th><th>Cost</th><th>Bought</th><th>ID</th></tr></thead><tbody id="stock-list" data-can-edit="{{ 'yes' if unit_edit_enabled else 'no' }}" data-can-delete="{{ 'yes' if unit_delete_enabled else 'no' }}"></tbody></table>
+      </div>
+      <button id="stock-more" class="secondary" type="button" hidden>Load more</button>
+    </section>
+  </main>
+</body>
+</html>

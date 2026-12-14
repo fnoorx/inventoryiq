@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Operations</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('operations.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('repricer-controls.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('business-operations.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('sync-resolution.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('repricer-exception.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main>
+    <div class="intro"><h1>Operations</h1></div>
+    <section class="card" aria-labelledby="operations-title">
+      <div class="section-heading"><h2 id="operations-title">Needs attention</h2><button id="operations-refresh" class="utility-icon" type="button" aria-label="Refresh operations" title="Refresh operations">{{ icon("refresh") }}</button></div>
+      <section id="rc-attempts-wrap" class="rc operations-price-issues" aria-labelledby="operations-price-title" hidden>
+        <h3 id="operations-price-title">StockX price checks</h3>
+        <ol id="rc-attempts" class="history activity-list"></ol>
+      </section>
+      <h3 id="operations-sheet-title" hidden>Sheet sync</h3>
+      <p id="operations-sync-status" class="small-note"></p>
+      <ul id="operations-pending" class="history"></ul>
+      <p id="operations-status" class="status" role="status" aria-live="polite"></p>
+      <a class="attention-return" href="/activity?view=attention">All attention items <span aria-hidden="true">→</span></a>
+    </section>
+    <details id="resolve-product" class="card operations-disclosure">
+      <summary id="resolve-title">Fix a product</summary>
+      <div id="resolution-picker">
+        <label for="resolution-product">Product</label>
+        <input id="resolution-product" data-product-picker autocomplete="off" maxlength="20">
+      </div>
+      <p id="resolution-status" class="status" role="status" aria-live="polite"></p>
+      <div id="resolution-body" hidden>
+        <h3 id="resolution-name"></h3>
+        <div class="resolution-product-actions"><a id="resolution-detail" href="/stock">Open product</a><button id="resolution-change-product" class="text-button" type="button">Change product</button></div>
+        <div id="resolution-fields" class="resolution-issues" hidden></div>
+        <p id="resolution-match" class="small-note"></p>
+        <div id="resolution-retry-controls" hidden><button id="resolution-retry-review" class="secondary" type="button">Retry Sheet update</button><p id="resolution-retry-status" class="status"></p><button id="resolution-retry-confirm" class="primary" type="button" hidden>Confirm retry</button><button id="resolution-retry-check" class="secondary" type="button" hidden>Check if it saved</button></div>
+        <div id="resolution-review" class="edit-review" hidden><h3 id="resolution-change-title">Review changes</h3><dl id="resolution-changes" class="question-summary"></dl><p id="resolution-warning" class="small-note"></p><label id="resolution-acknowledge-label" class="check-label" hidden><input id="resolution-acknowledge" type="checkbox">The listing price stays the same.</label><div class="button-row"><button id="resolution-cancel" class="secondary" type="button">Back</button><button id="resolution-confirm" class="primary" type="button">Save</button></div></div>
+        <button id="resolution-recover" class="secondary" type="button" hidden>Check if it saved</button>
+        <button id="resolution-price-exception" class="secondary" type="button" hidden>Set a one-time price</button>
+        <div id="manual-link-controls" hidden>
+          <h3>Link a StockX listing</h3>
+          <label for="manual-link-listing">StockX listing ID</label><input id="manual-link-listing" type="text" maxlength="128" autocomplete="off">
+          <button id="manual-link-review" class="secondary" type="button">Review</button>
+          <p id="manual-link-status" class="status" role="status" aria-live="polite"></p>
+          <div id="manual-link-review-panel" class="edit-review" hidden><p id="manual-link-summary"></p><button id="manual-link-confirm" class="primary" type="button">Link</button></div>
+          <button id="manual-link-check" class="secondary" type="button" hidden>Check if it saved</button>
+        </div>
+      </div>
+    </details>
+    <details id="business-operations-controls" class="card operations-disclosure" hidden>
+      <summary id="bo-title">{{ icon("refresh") }}<span>Manual sync and listing links</span></summary>
+      <h3>Inventory</h3>
+      <button id="bo-sync-run" class="secondary" type="button">Sync now</button>
+      <button id="bo-sync-confirm" class="primary" type="button" hidden>Confirm sync</button>
+      <button id="bo-sync-check" class="secondary" type="button" hidden>Check if it saved</button>
+      <p id="bo-sync-status" class="status" role="status" aria-live="polite"></p>
+      <h3>Listing links</h3>
+      <button id="bo-links-review" class="secondary" type="button">Find matches</button>
+      <ol id="bo-links-list" class="history activity-list"></ol>
+      <button id="bo-links-confirm" class="primary" type="button" hidden>Link these</button>
+      <button id="bo-links-check" class="secondary" type="button" hidden>Check if it saved</button>
+      <p id="bo-links-status" class="status" role="status" aria-live="polite"></p>
+    </details>
+    <section id="repricer-app-controls" class="card rc" aria-labelledby="rc-title" hidden>
+      <h2 id="rc-title">Repricer</h2>
+      <p id="rc-status" class="status" role="status" aria-live="polite"></p>
+      <div id="rc-body">
+        <div class="rc-schedule-row"><p id="rc-scheduler" class="small-note"></p><button id="rc-pause" class="secondary" type="button">Pause</button></div>
+        <div id="rc-mode" class="rc-segment" role="group" aria-label="Schedule mode"></div>
+        <p id="rc-mode-note" class="small-note"></p>
+        <p id="rc-pause-note" class="small-note"></p>
+        <div id="rc-confirm" class="rc-panel" role="group" aria-labelledby="rc-confirm-title" hidden>
+          <p><strong id="rc-confirm-title"></strong></p>
+          <p id="rc-confirm-text" class="small-note"></p>
+          <div class="rc-actions"><button id="rc-confirm-yes" class="primary" type="button">Confirm</button><button id="rc-confirm-no" class="secondary" type="button">Cancel</button></div>
+        </div>
+        <p id="rc-blocked" class="status error" role="alert" hidden></p>
+        <div class="rc-actions"><button id="rc-review" class="primary" type="button">Preview price changes</button>
+          <a class="secondary button-with-icon" href="/repricer">{{ icon("history") }}<span>Run history</span></a></div>
+        <div id="rc-review-panel" class="rc-panel" hidden>
+          <h4 id="rc-review-summary" tabindex="-1"></h4>
+          <ol id="rc-decreases" class="history activity-list price-review-list"></ol>
+          <div class="rc-actions">
+            <button id="rc-review-close" class="utility-icon" type="button" aria-label="Close preview" title="Close preview">{{ icon("close") }}</button>
+            <button id="rc-active-confirm" class="primary" type="button" hidden>Send to StockX</button>
+          </div>
+        </div>
+        <p id="rc-result" class="status" role="status" aria-live="polite" hidden></p>
+      </div>
+    </section>
+
+    <details id="price-exception" class="card operations-disclosure" hidden>
+      <summary id="price-exception-title">One-time price</summary>
+      <div id="exception-selected" class="price-product" hidden>
+        <strong id="exception-name"></strong><button id="exception-change-product" class="text-button" type="button">Change product</button>
+      </div>
+      <form id="exception-form" class="purchase-form">
+        <div id="exception-product-step" data-question>
+          <label for="exception-product" class="question-title">Choose a product</label>
+          <input id="exception-product" type="hidden">
+        </div>
+        <label id="exception-ask-step" data-question>
+          <span class="question-title">What should the new ask be?</span>
+          <small>Whole dollars in CAD</small>
+          <input id="exception-ask" type="text" inputmode="decimal" enterkeyhint="go" maxlength="12" required>
+        </label>
+        <div class="button-row"><button id="exception-review" class="primary" type="submit">Review price</button></div>
+      </form>
+      <p id="exception-status" class="status" role="status" aria-live="polite"></p>
+      <div id="exception-review-panel" class="edit-review price-review" hidden>
+        <h3 id="exception-review-title" tabindex="-1">Review one-time price</h3>
+        <dl class="price-comparison">
+          <div><dt>Current ask</dt><dd id="exception-current-price"></dd></div>
+          <div><dt>New ask</dt><dd id="exception-new-price"></dd></div>
+        </dl>
+        <dl id="exception-summary" class="question-summary"></dl>
+        <div id="exception-warnings" class="edit-warnings"></div>
+        <label id="exception-acknowledge-label" class="check-label"><input id="exception-acknowledge" type="checkbox">Allow this exception for this listing.</label>
+        <div class="button-row"><button id="exception-cancel" class="secondary" type="button">Back</button><button id="exception-confirm" class="primary" type="button" disabled>Update StockX price</button></div>
+      </div>
+      <div class="button-row">
+        <button id="exception-recover" class="secondary" type="button" hidden>Check request status</button>
+        <button id="exception-retry" class="primary" type="button" hidden>Retry same update</button>
+        <a id="exception-recheck-link" class="secondary" href="#rc-attempts-wrap" hidden>Open StockX checks</a>
+      </div>
+    </details>
+    <details class="card operations-disclosure"><summary id="repricer-title">Recent repricing</summary><p><a href="/repricer">All saved decisions</a></p><p id="operations-repricer-status" class="status"></p><ol id="operations-runs" class="history"></ol></details>
+  </main>
+</body>
+</html>

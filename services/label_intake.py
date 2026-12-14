@@ -14,12 +14,13 @@ from services.barcode_decoder import (
     decode_barcodes,
     validate_gtin_check_digit,
 )
-from services.inventory_repository import InventoryRepository, InventoryUnitInput, SYNCED
-from services.inventory_service import (
-    InventoryCreationResult,
-    create_inventory_unit,
-    sheet_item_type,
+from services.inventory_repository import (
+    InventoryRepository,
+    InventoryUnitInput,
+    SYNCED,
+    calculate_total_cost,
 )
+from services.inventory_service import InventoryCreationResult, create_inventory_unit
 from services.label_preprocessing import ImageVariant, preprocess_label_image
 from services.label_scan_repository import (
     CONFIRMABLE_SCAN_STATES,
@@ -33,22 +34,23 @@ from services.label_scan_repository import (
     SCAN_REVIEW_REQUIRED,
     SCAN_VERIFIED,
 )
-from services.pricing import calculate_roi, calculate_total_cost, net_sale
-from services.sizes import normalize_size
+from services.launch.market import calculate_net_sale
+from services.launch.ranking import calculate_roi
 from services.stockx import (
     StockxVariantMatch,
     find_variant_matches,
-    get_product_id,
+    get_productId,
     get_product_details,
     get_product_market_data,
 )
 from services.stockx_gtin_lookup import StockxGtinLookupResult, lookup_gtin
+from services.stockx_order_sheet_sync import normalize_size
 from services.vision_label_extractor import (
     VisionExtractionError,
     VisionLabelExtraction,
     canonical_size_system,
     extract_visible_label,
-    normalize_style_code,
+    normalize_brand_style_code,
 )
 from utils.performance import timed
 
@@ -74,8 +76,8 @@ class LabelIntakeResult:
 @timed("photo_label_intake")
 def process_label_scan(
     *,
-    discord_message_id: str | int,
-    discord_attachment_id: str | int,
+    source_message_id: str | int,
+    source_attachment_id: str | int,
     image_bytes: bytes,
     filename: str | None,
     content_type: str | None,
@@ -88,7 +90,7 @@ def process_label_scan(
     barcode_decoder_fn: Callable[[list[ImageVariant]], list[BarcodeResult]] = decode_barcodes,
     vision_extractor_fn: Callable[[list[ImageVariant]], VisionLabelExtraction] = extract_visible_label,
     gtin_lookup_fn: Callable[[str], StockxGtinLookupResult | None] = lookup_gtin,
-    product_id_fn: Callable[[str], str | None] = get_product_id,
+    product_id_fn: Callable[[str], str | None] = get_productId,
     product_details_fn: Callable[[str], dict | None] = get_product_details,
     variant_match_fn: Callable[[str, list[str]], list[StockxVariantMatch]] = find_variant_matches,
     market_data_fn: Callable[[str, str], dict | None] = get_product_market_data,
@@ -97,8 +99,8 @@ def process_label_scan(
 
     if not str(location or "").strip():
         raise ValueError("A default inventory location is required for photo intake.")
-    if supplied_price is not None and float(supplied_price) < 0:
-        raise ValueError("Price cannot be negative.")
+    if supplied_price is not None and float(supplied_price) <= 0:
+        raise ValueError("Price must be greater than $0.")
     purchase_date = purchase_date or date.today().strftime("%m/%d/%Y")
     variants = preprocess_fn(
         image_bytes,
@@ -108,8 +110,8 @@ def process_label_scan(
     image_hash = hashlib.sha256(image_bytes).hexdigest()
     repository = scan_repository or LabelScanRepository(database_path)
     scan, created = repository.create_or_get(
-        discord_message_id=discord_message_id,
-        discord_attachment_id=discord_attachment_id,
+        source_message_id=source_message_id,
+        source_attachment_id=source_attachment_id,
         image_sha256=image_hash,
         supplied_price=supplied_price,
         location=str(location).strip(),
@@ -188,14 +190,6 @@ def resolve_stockx_identity(
     product_details_fn,
     variant_match_fn,
 ) -> dict:
-    """Decide which StockX variant a label photo refers to, and how sure we are.
-
-    Evidence is ranked: a checksum-valid barcode decoded from the image beats a
-    UPC read by the vision model, which beats a visible style code. Every path
-    cross-checks StockX's answer against what is printed on the label, and any
-    disagreement lands in ``conflict`` rather than a guess.
-    """
-
     warnings = []
     local_gtins = deduplicate(
         [
@@ -286,8 +280,6 @@ def resolve_by_visible_style(
     product_details_fn,
     variant_match_fn,
 ) -> dict:
-    """Fallback when no barcode resolved: match the printed style code and US size."""
-
     if vision is None:
         return resolution(
             SCAN_CONFLICT,
@@ -323,7 +315,7 @@ def resolve_by_visible_style(
             warnings + [f"StockX could not validate visible style {style_code}."],
         )
     product = product_details_fn(product_id) or {}
-    stockx_style = normalize_style_code(product.get("styleId"))
+    stockx_style = normalize_brand_style_code(product.get("styleId"))
     if stockx_style and stockx_style != style_code:
         return resolution(
             SCAN_CONFLICT,
@@ -372,8 +364,6 @@ def validate_barcode_evidence(
     *,
     locally_decoded: bool,
 ) -> tuple[str, list[str]]:
-    """Cross-check a barcode's StockX match against the visible label text."""
-
     warnings = []
     if not lookup.product_id or not lookup.variant_id:
         return SCAN_CONFLICT, ["StockX did not return an exact product and variant ID."]
@@ -381,7 +371,7 @@ def validate_barcode_evidence(
         return SCAN_REVIEW_REQUIRED, ["Visible style and size could not be cross-checked."]
 
     visible_style = vision_style_code(vision)
-    stockx_style = normalize_style_code(lookup.style_id)
+    stockx_style = normalize_brand_style_code(lookup.style_id)
     if visible_style and stockx_style and visible_style != stockx_style:
         return (
             SCAN_CONFLICT,
@@ -429,7 +419,7 @@ def normalized_from_gtin(
     return {
         "brand": lookup.brand or (vision.brand if vision else None),
         "product_name": lookup.title or (vision.product_name if vision else None),
-        "style_code": normalize_style_code(lookup.style_id),
+        "style_code": normalize_brand_style_code(lookup.style_id),
         "selected_size": normalize_size(lookup.normalized_size or lookup.variant_value),
         "printed_sizes": normalized_visible_sizes(vision),
         "gtin": lookup.gtin,
@@ -478,7 +468,7 @@ def normalized_from_product(
     return {
         "brand": product.get("brand") or vision.brand,
         "product_name": product.get("title") or vision.product_name,
-        "style_code": normalize_style_code(product.get("styleId"))
+        "style_code": normalize_brand_style_code(product.get("styleId"))
         or vision_style_code(vision),
         "selected_size": selected_size,
         "printed_sizes": normalized_visible_sizes(vision),
@@ -492,18 +482,16 @@ def normalized_from_product(
 def vision_style_code(vision: VisionLabelExtraction | None) -> str | None:
     if vision is None:
         return None
-    return normalize_style_code(
+    return normalize_brand_style_code(
         vision.normalized_style_code or vision.raw_style_code
     )
 
 
 def product_names_appear_consistent(visible_name: str, stockx_name: str) -> bool:
-    """Loose token overlap, ignoring brand and gender words that labels often omit."""
-
     ignored = {
-        "DEMO",
-        "AETHER",
-        "SAMPLE",
+        "BRAND",
+        "MODELD",
+        "SAMPLECO",
         "W",
         "M",
         "MEN",
@@ -571,8 +559,6 @@ def calculate_market_estimate(
     market_data: dict | None,
     supplied_price: float | None,
 ) -> MarketEstimate | None:
-    """Project payout, profit and ROI for the exact variant at the supplied price."""
-
     if supplied_price is None:
         return None
     subtotal = float(supplied_price)
@@ -583,7 +569,7 @@ def calculate_market_estimate(
             gross = float((market_data or {}).get(key))
         except (TypeError, ValueError):
             continue
-        payout = net_sale(gross)
+        payout = calculate_net_sale(gross)
         if payout is not None:
             candidates.append((payout, source, gross))
 
@@ -611,13 +597,11 @@ def edit_label_scan(
     location: str,
     purchase_date: str,
     scan_repository: LabelScanRepository | None = None,
-    product_id_fn=get_product_id,
+    product_id_fn=get_productId,
     product_details_fn=get_product_details,
     variant_match_fn=find_variant_matches,
     market_data_fn=get_product_market_data,
 ) -> LabelIntakeResult:
-    """Re-resolve a draft from manually entered style/size; always needs review."""
-
     repository = scan_repository or LabelScanRepository()
     scan = repository.get(scan_id)
     if scan is None:
@@ -625,14 +609,14 @@ def edit_label_scan(
     if scan.state in {SCAN_CONFIRMED, SCAN_CANCELLED}:
         raise ValueError(f"Label scan `{scan_id}` can no longer be edited.")
 
-    normalized_style = normalize_style_code(style_code)
+    normalized_style = normalize_brand_style_code(style_code)
     normalized_size_value = normalize_size(size)
     if not normalized_style or not normalized_size_value:
         raise ValueError("Style code and size are required.")
     if not str(location or "").strip():
         raise ValueError("Location is required.")
-    if supplied_price is not None and float(supplied_price) < 0:
-        raise ValueError("Price cannot be negative.")
+    if supplied_price is not None and float(supplied_price) <= 0:
+        raise ValueError("Price must be greater than $0.")
     repository.update_draft_fields(
         scan_id,
         supplied_price=supplied_price,
@@ -650,7 +634,7 @@ def edit_label_scan(
         status = SCAN_CONFLICT
         warnings.append(f"StockX could not validate style {normalized_style}.")
     else:
-        stockx_style = normalize_style_code(product.get("styleId"))
+        stockx_style = normalize_brand_style_code(product.get("styleId"))
         matches = variant_match_fn(product_id, [normalized_size_value])
         if stockx_style and stockx_style != normalized_style:
             status = SCAN_CONFLICT
@@ -701,8 +685,6 @@ def confirm_label_scan(
     inventory_repository: InventoryRepository | None = None,
     sheet=None,
 ) -> InventoryCreationResult:
-    """Turn a reviewed scan into inventory; re-confirming returns the same unit."""
-
     scan_repository = scan_repository or LabelScanRepository()
     inventory_repository = inventory_repository or InventoryRepository(
         scan_repository.explicit_database_path
@@ -755,7 +737,7 @@ def confirm_label_scan(
             stockx_product_id=scan.stockx_product_id,
             stockx_variant_id=scan.stockx_variant_id,
         ),
-        scan.discord_message_id,
+        scan.source_message_id,
         sheet=sheet,
         repository=inventory_repository,
     )
@@ -807,3 +789,12 @@ def deduplicate(values: list) -> list:
         seen.add(key)
         output.append(value)
     return output
+
+
+def sheet_item_type(product_type: object) -> str:
+    normalized = str(product_type or "").strip().lower()
+    if normalized == "sneakers":
+        return "Footwear"
+    if normalized == "streetwear":
+        return "Apparel"
+    return "Accessory"

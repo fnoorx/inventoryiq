@@ -1,11 +1,11 @@
-"""Data models shared across the launch scraper pipeline."""
+"""Data models shared across the LAUNCH scraper pipeline."""
 
 from dataclasses import dataclass
 
 
 @dataclass
 class LaunchProduct:
-    """Launch product data after filtering to sizes that are actually available."""
+    """Brand product data after filtering to sizes that are actually available."""
 
     title: str
     subtitle: str | None
@@ -24,7 +24,7 @@ class LaunchProduct:
 
 @dataclass
 class LaunchSizeMarket:
-    """StockX market result for one available launch size."""
+    """StockX market result for one available Brand size."""
 
     size: str
     market_data: dict | None
@@ -43,7 +43,7 @@ class LaunchSizeMarket:
 
 @dataclass
 class LaunchCheck:
-    """Final result after combining launch availability with StockX market data."""
+    """Final result after combining Brand availability with StockX market data."""
 
     product: LaunchProduct
     market_data: dict | None
@@ -60,7 +60,12 @@ class LaunchCheck:
 
 @dataclass
 class LaunchCandidate:
-    """One product with its single most profitable size, ready for ranking."""
+    """One buy candidate: one product with its single best size selected.
+
+    This is the handoff object for ranking/knapsack later. A product can have
+    several profitable sizes, but budget planning should only consider the most
+    profitable one so the same product is not selected multiple times.
+    """
 
     product: LaunchProduct
     size_check: LaunchSizeMarket
@@ -69,7 +74,11 @@ class LaunchCandidate:
 
 @dataclass
 class LaunchRankingResult:
-    """Candidates ordered by ROI, or the knapsack selection for a budget."""
+    """Layer 3 output after ranking candidates.
+
+    Mode 1 will return candidates ordered by ROI.
+    Mode 2 will return the chosen 0/1 knapsack combination for a budget.
+    """
 
     mode: str
     budget: float | None

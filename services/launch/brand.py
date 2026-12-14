@@ -1,4 +1,4 @@
-"""Brand launch-page fetching and product parsing."""
+"""Brand/LAUNCH page fetching and product parsing."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import html
@@ -15,9 +15,9 @@ from .config import (
     TARGET_SIZES,
 )
 from .models import LaunchProduct
-from services.pricing import calculate_real_price
+from .pricing import calculate_real_price
+from .utils import first_present, size_sort_key, to_float
 from utils.performance import timed
-from utils.text import to_float
 
 
 # Next.js embeds page state inside this script. That state includes products,
@@ -29,7 +29,7 @@ NEXT_DATA_RE = re.compile(
 
 
 def fetch_launch_products(url=LAUNCH_IN_STOCK_URL, target_sizes=TARGET_SIZES):
-    """Return launch products with at least one target size available."""
+    """Return Brand products with at least one target size available."""
 
     # The in-stock page is only used as an index. Detail pages have more
     # reliable SKU-level availability, so those are fetched next.
@@ -38,7 +38,7 @@ def fetch_launch_products(url=LAUNCH_IN_STOCK_URL, target_sizes=TARGET_SIZES):
 
 
 def fetch_html(url):
-    """Fetch a launch page as normal HTML."""
+    """Fetch a Brand page as normal HTML."""
 
     headers = {
         "User-Agent": (
@@ -55,16 +55,16 @@ def fetch_html(url):
 
 
 def extract_initial_state(html_text):
-    """Pull and decode the brand's embedded Next.js initialState JSON."""
+    """Pull and decode Brand's embedded Next.js initialState JSON."""
 
     match = NEXT_DATA_RE.search(html_text)
     if not match:
-        raise ValueError("Launch page __NEXT_DATA__ payload was not found.")
+        raise ValueError("Brand __NEXT_DATA__ payload was not found.")
 
     next_data = json.loads(html.unescape(match.group(1)))
     initial_state = next_data.get("props", {}).get("pageProps", {}).get("initialState")
     if not initial_state:
-        raise ValueError("Launch page initialState payload was not found.")
+        raise ValueError("Brand initialState payload was not found.")
 
     return json.loads(initial_state)
 
@@ -87,7 +87,7 @@ def fetch_launch_product_urls(url=LAUNCH_IN_STOCK_URL):
         if not slug:
             continue
 
-        product_url = f"{BRAND_BASE_URL}/ca/launch/t/{slug}"
+        product_url = f"{BRAND_BASE_URL}/releases/products/{slug}"
         if product_url not in seen:
             seen.add(product_url)
             urls.append(product_url)
@@ -104,7 +104,7 @@ def fetch_product_details(urls, target_sizes=TARGET_SIZES, max_workers=BRAND_WOR
 
     products = []
     worker_count = min(max_workers, len(urls))
-    # Launch-page HTML reads are fast and not authenticated, so parallelism here saves
+    # Brand HTML reads are fast and not authenticated, so parallelism here saves
     # time before the slower StockX stage begins.
     with ThreadPoolExecutor(max_workers=worker_count) as pool:
         futures = {
@@ -116,13 +116,13 @@ def fetch_product_details(urls, target_sizes=TARGET_SIZES, max_workers=BRAND_WOR
             try:
                 products.extend(future.result())
             except Exception as exc:
-                print(f"Launch detail lookup failed for {url}: {exc}")
+                print(f"Brand detail lookup failed for {url}: {exc}")
 
     return products
 
 
 def fetch_product_detail(url, target_sizes=TARGET_SIZES):
-    """Fetch and parse one launch detail page."""
+    """Fetch and parse one Brand detail page."""
 
     state = extract_initial_state(fetch_html(url))
     return parse_products(state, target_sizes=set(target_sizes), source_url=url)
@@ -130,7 +130,7 @@ def fetch_product_detail(url, target_sizes=TARGET_SIZES):
 
 @timed("launch_parse_products")
 def parse_products(state, target_sizes=TARGET_SIZES, source_url=None):
-    """Convert the brand's nested product/thread state into LaunchProduct objects."""
+    """Convert Brand's nested product/thread state into LaunchProduct objects."""
 
     product_state = state.get("product", {})
     threads = product_state.get("threads", {}).get("data", {}).get("items", {})
@@ -143,12 +143,12 @@ def parse_products(state, target_sizes=TARGET_SIZES, source_url=None):
     for thread in threads.values():
         slug = thread.get("seo", {}).get("slug")
         url = (
-            f"{BRAND_BASE_URL}/ca/launch/t/{slug}"
+            f"{BRAND_BASE_URL}/releases/products/{slug}"
             if slug
             else source_url or LAUNCH_IN_STOCK_URL
         )
 
-        # A single launch thread can contain multiple products, for example
+        # A single LAUNCH thread can contain multiple products, for example
         # men's, grade school, preschool, and toddler versions.
         for product_id in thread.get("productIds", []):
             product = products.get(product_id)
@@ -167,20 +167,14 @@ def parse_products(state, target_sizes=TARGET_SIZES, source_url=None):
             available_sizes = [
                 size_detail["size"] for size_detail in available_size_details
             ]
-            merch_price = product.get("merchPrice") if isinstance(product.get("merchPrice"), dict) else {}
             price = to_float(
-                next(
-                    (
-                        value
-                        for value in (
-                            product.get("currentPrice"),
-                            product.get("fullPrice"),
-                            product.get("msrp"),
-                            merch_price.get("currentPrice"),
-                        )
-                        if value is not None
-                    ),
-                    None,
+                first_present(
+                    product.get("currentPrice"),
+                    product.get("fullPrice"),
+                    product.get("msrp"),
+                    product.get("merchPrice", {}).get("currentPrice")
+                    if isinstance(product.get("merchPrice"), dict)
+                    else None,
                 )
             )
 
@@ -193,7 +187,12 @@ def parse_products(state, target_sizes=TARGET_SIZES, source_url=None):
                     style_code=product.get("styleColor"),
                     price=price,
                     real_price=calculate_real_price(price),
-                    currency=product.get("currency") or merch_price.get("currency"),
+                    currency=product.get("currency")
+                    or (
+                        product.get("merchPrice", {}).get("currency")
+                        if isinstance(product.get("merchPrice"), dict)
+                        else None
+                    ),
                     image_url=product.get("imageSrc"),
                     product_type=product.get("productType"),
                     launch_status=product.get("launchStatus"),
@@ -205,8 +204,17 @@ def parse_products(state, target_sizes=TARGET_SIZES, source_url=None):
     return parsed
 
 
+def find_available_sizes(product, availability, target_sizes):
+    """Read availability from both Brand shapes seen in list/detail payloads."""
+
+    return [
+        size_detail["size"]
+        for size_detail in find_available_size_details(product, availability, target_sizes)
+    ]
+
+
 def find_available_size_details(product, availability, target_sizes):
-    """Return target-size availability with SKU metadata, reading both payload shapes."""
+    """Return target-size availability with useful Brand SKU metadata."""
 
     sizes = availability.get("sizes", {})
     details_by_size = {}
@@ -237,10 +245,3 @@ def find_available_size_details(product, availability, target_sizes):
             }
 
     return sorted(details_by_size.values(), key=lambda item: size_sort_key(item["size"]))
-
-
-def size_sort_key(size):
-    try:
-        return float(size)
-    except (TypeError, ValueError):
-        return 999

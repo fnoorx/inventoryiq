@@ -1,26 +1,114 @@
-"""Launch-page scraper: availability first, then StockX profitability, then ranking."""
+"""Public LAUNCH service API."""
 
-from .brand import fetch_launch_products
-from .market import check_launch_products
-from .ranking import build_launch_candidates, rank_candidates
-from .config import TARGET_SIZES
-
-
-def scrape_launch(target_sizes=TARGET_SIZES):
-    products = fetch_launch_products(target_sizes=target_sizes)
-    return check_launch_products(products)
-
-
-def scrape_launch_candidates(target_sizes=TARGET_SIZES, profitable_only=True):
-    checks = scrape_launch(target_sizes=target_sizes)
-    return build_launch_candidates(checks, profitable_only=profitable_only)
+from .config import (
+    DATA_DIR,
+    MIN_PROFIT_CAD,
+    BRAND_BASE_URL,
+    BRAND_WORKERS,
+    REQUEST_TIMEOUT_SECONDS,
+    ROOT_DIR,
+    LAUNCH_IN_STOCK_URL,
+    LAUNCH_PRODUCTS_PATH,
+    STOCKX_NET_RATE,
+    STOCKX_RETRIES,
+    STOCKX_RETRY_DELAY_SECONDS,
+    STOCKX_WORKERS,
+    TARGET_SIZES,
+)
+from .export import export_available_launch_products, save_launch_products
+from .market import (
+    best_profit_result,
+    calculate_net_sale,
+    check_launch_products,
+    evaluate_product,
+    fetch_market_data_for_style,
+    fetch_market_data_for_styles,
+    market_for_size,
+)
+from .models import (
+    LaunchCandidate,
+    LaunchCheck,
+    LaunchProduct,
+    LaunchRankingResult,
+    LaunchSizeMarket,
+)
+from .brand import (
+    NEXT_DATA_RE,
+    extract_initial_state,
+    fetch_html,
+    fetch_product_detail,
+    fetch_product_details,
+    fetch_launch_product_urls,
+    fetch_launch_products,
+    find_available_size_details,
+    find_available_sizes,
+    parse_products,
+)
+from .orchestrator import scrape_launch, scrape_launch_candidates
+from .pricing import calculate_real_price
+from .ranking import (
+    best_size_check,
+    build_ranking_result,
+    build_launch_candidates,
+    calculate_roi,
+    money_to_cents,
+    rank_candidates,
+    rank_candidates_by_budget,
+    rank_candidates_by_roi,
+)
+from .utils import first_present, size_sort_key, to_float
 
 
 __all__ = [
+    "DATA_DIR",
+    "MIN_PROFIT_CAD",
+    "NEXT_DATA_RE",
+    "BRAND_BASE_URL",
+    "BRAND_WORKERS",
+    "REQUEST_TIMEOUT_SECONDS",
+    "ROOT_DIR",
+    "LAUNCH_IN_STOCK_URL",
+    "LAUNCH_PRODUCTS_PATH",
+    "STOCKX_NET_RATE",
+    "STOCKX_RETRIES",
+    "STOCKX_RETRY_DELAY_SECONDS",
+    "STOCKX_WORKERS",
+    "TARGET_SIZES",
+    "LaunchCandidate",
+    "LaunchCheck",
+    "LaunchProduct",
+    "LaunchRankingResult",
+    "LaunchSizeMarket",
+    "best_profit_result",
+    "best_size_check",
+    "build_ranking_result",
     "build_launch_candidates",
+    "calculate_net_sale",
+    "calculate_real_price",
+    "calculate_roi",
     "check_launch_products",
+    "evaluate_product",
+    "export_available_launch_products",
+    "extract_initial_state",
+    "fetch_html",
+    "fetch_market_data_for_style",
+    "fetch_market_data_for_styles",
+    "fetch_product_detail",
+    "fetch_product_details",
+    "fetch_launch_product_urls",
     "fetch_launch_products",
+    "find_available_size_details",
+    "find_available_sizes",
+    "first_present",
+    "market_for_size",
+    "money_to_cents",
+    "parse_products",
     "rank_candidates",
+    "rank_candidates_by_budget",
+    "rank_candidates_by_roi",
+    "save_launch_products",
     "scrape_launch",
     "scrape_launch_candidates",
+    "size_sort_key",
+    "to_float",
 ]

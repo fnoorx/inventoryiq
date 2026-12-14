@@ -11,13 +11,13 @@ class FakeLink:
         return {
             "href": self.href,
             "aria-label": self.aria_label,
-            "src": "https://static.brand.example.test/image.jpg",
+            "src": "https://static.store.example.test/image.jpg",
         }.get(name, "")
 
 
 class FakeImage:
     def get_attribute(self, name):
-        return "https://static.brand.example.test/image.jpg" if name == "src" else ""
+        return "https://static.store.example.test/image.jpg" if name == "src" else ""
 
 
 class FakeCard:
@@ -29,7 +29,7 @@ class FakeCard:
         self.text = f"{name}\n{subtitle}\n{price_text}"
 
     def find_elements(self, by, selector):
-        if selector == 'a[href*="/ca/t/"]':
+        if selector == 'a[href*="/products/"]':
             return [
                 FakeLink(href, self.name if index == 0 else "")
                 for index, href in enumerate(self.hrefs)
@@ -72,10 +72,10 @@ def test_category_and_style_helpers():
     assert brand_catalogue.classify_product_category("Women's Road Running Shoes") == "footwear"
     assert brand_catalogue.classify_product_category("Men's Fleece Hoodie") == "apparel"
     assert brand_catalogue.extract_style_codes([
-        "https://brand.example.test/ca/t/test/QX2002-001",
-        "https://brand.example.test/ca/t/test/QX2002-001",
-        "https://brand.example.test/ca/t/test/QX2002-100",
-    ]) == ["QX2002-001", "QX2002-100"]
+        "https://www.store.example.test/products/test/ZZ0041-901",
+        "https://www.store.example.test/products/test/ZZ0041-901",
+        "https://www.store.example.test/products/test/ZZ0041-903",
+    ]) == ["ZZ0041-901", "ZZ0041-903"]
     assert brand_catalogue.parse_price("current price $1,234.50, original price $2,000") == 1234.5
 
 
@@ -83,15 +83,15 @@ def test_fetch_brand_catalogue_products_filters_to_requested_category(monkeypatc
     monkeypatch.setattr(brand_catalogue, "BRAND_SCROLL_PAUSE_SECONDS", 0)
     driver = FakeDriver([
         FakeCard(
-            "Aether Test Hoodie",
+            "Brand Test Hoodie",
             "Men's Fleece Hoodie",
-            ["https://brand.example.test/ca/t/test-hoodie/QX2001-010"],
+            ["https://www.store.example.test/products/test-hoodie/AA1234-010"],
             "current price $79.99, original price $120",
         ),
         FakeCard(
-            "Aether Test Shoe",
+            "Brand Test Shoe",
             "Women's Road Running Shoes",
-            ["https://brand.example.test/ca/t/test-shoe/QX2009-100"],
+            ["https://www.store.example.test/products/test-shoe/BB1234-100"],
             "$129.99",
         ),
     ])
@@ -101,7 +101,7 @@ def test_fetch_brand_catalogue_products_filters_to_requested_category(monkeypatc
         driver_factory=lambda: driver,
     )
 
-    assert [product["style_codes"] for product in products] == [["QX2001-010"]]
+    assert [product["style_codes"] for product in products] == [["AA1234-010"]]
     assert products[0]["price"].startswith("current price $79.99")
     assert driver.quit_called is True
 
@@ -110,22 +110,22 @@ def test_fetch_brand_catalogue_products_blank_scans_apparel_and_footwear(monkeyp
     monkeypatch.setattr(brand_catalogue, "BRAND_SCROLL_PAUSE_SECONDS", 0)
     driver = FakeDriver([
         FakeCard(
-            "Aether Test Hoodie",
+            "Brand Test Hoodie",
             "Men's Fleece Hoodie",
-            ["https://brand.example.test/ca/t/test-hoodie/QX2001-010"],
+            ["https://www.store.example.test/products/test-hoodie/AA1234-010"],
             "$79.99",
         ),
         FakeCard(
-            "Aether Test Bottle",
+            "Brand Test Bottle",
             "Water Bottle",
-            ["https://brand.example.test/ca/t/test-bottle/QX2008-001"],
+            ["https://www.store.example.test/products/test-bottle/CC1234-001"],
             "$25.00",
         ),
     ])
 
     products = brand_catalogue.fetch_brand_catalogue_products(driver_factory=lambda: driver)
 
-    assert [product["style_codes"] for product in products] == [["QX2001-010"]]
+    assert [product["style_codes"] for product in products] == [["AA1234-010"]]
 
 
 class LazyDriver(FakeDriver):
@@ -153,9 +153,9 @@ def test_virtualized_grid_accumulates_products_removed_from_dom(monkeypatch):
         batches.append(
             [
                 FakeCard(
-                    f"Aether Hoodie {index}",
+                    f"Brand Hoodie {index}",
                     "Men's Fleece Hoodie",
-                    [f"https://brand.example.test/ca/t/hoodie-{index}/QX{index:04d}-010"],
+                    [f"https://www.store.example.test/products/hoodie-{index}/AA{index:04d}-010"],
                     "$79.99",
                 )
                 for index in range(start, start + count)
@@ -169,14 +169,12 @@ def test_virtualized_grid_accumulates_products_removed_from_dom(monkeypatch):
     )
 
     assert len(products) == 14
-    assert products[0]["style_codes"] == ["QX0000-010"]
-    assert products[-1]["style_codes"] == ["QX0013-010"]
+    assert products[0]["style_codes"] == ["AA0000-010"]
+    assert products[-1]["style_codes"] == ["AA0013-010"]
 
 
-def test_scan_brand_catalogue_uses_configured_profitability_assumptions(monkeypatch):
-    monkeypatch.setattr(brand_catalogue, "DISCOUNT_PERCENT", 20)
-    monkeypatch.setattr(brand_catalogue, "MINIMUM_PROFIT", 25)
-    products = [{"product": "Aether Test Shoe", "style_codes": ["QX2001-010"], "price": "$100"}]
+def test_scan_brand_catalogue_reuses_launch_profitability_assumptions(monkeypatch):
+    products = [{"product": "Brand Test Shoe", "style_codes": ["AA1234-010"], "price": "$100"}]
     captured = {}
 
     monkeypatch.setattr(
@@ -197,4 +195,4 @@ def test_scan_brand_catalogue_uses_configured_profitability_assumptions(monkeypa
     scan = brand_catalogue.scan_brand_catalogue("footwear")
 
     assert scan.category == "footwear"
-    assert captured == {"discount": 20, "products": products, "minimum_profit": 25}
+    assert captured == {"discount": 40, "products": products, "minimum_profit": 40}

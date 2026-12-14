@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "InventoryIQ StockX Reader",
+  "version": "0.1.0",
+  "description": "Read Seller View for InventoryIQ through a local, read-only companion.",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://stockx.com/*", "http://127.0.0.1:8765/*"],
+  "action": {"default_title": "Open InventoryIQ StockX reader"},
+  "background": {"service_worker": "background.js"}
+}

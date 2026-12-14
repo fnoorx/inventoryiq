@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
 import requests
 
 from services import stockx
@@ -136,8 +137,10 @@ def test_stockx_request_spacing_matches_documented_limit():
 
 
 def test_ensure_valid_token_refreshes_once_until_expiry(monkeypatch):
-    for key in ("access_token", "refresh_token", "expires_at"):
-        monkeypatch.setitem(stockx_api.token_store, key, None)
+    for key, value in {
+        "access_token": None, "refresh_token": None, "expires_at": None,
+    }.items():
+        monkeypatch.setitem(stockx_api.token_store, key, value)
     monkeypatch.setattr(
         stockx_api,
         "load_stockx_tokens",
@@ -163,3 +166,65 @@ def test_ensure_valid_token_refreshes_once_until_expiry(monkeypatch):
 
     assert stockx_api.ensure_valid_token() == "access-2"
     assert len(refresh_calls) == 2
+
+
+def test_a_budget_limit_stops_retries_and_returns_the_last_response(monkeypatch):
+    sent = []
+    monkeypatch.setattr(stockx, "wait_for_stockx_slot", lambda: None)
+    monkeypatch.setattr(stockx.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(stockx.requests, "get", lambda *a, **k: sent.append(1) or response(429, "1"))
+
+    result = stockx.stockx_get("https://example.test", max_attempts=1)
+
+    assert result.status_code == 429 and len(sent) == 1 and result.stockx_attempts == 1
+
+
+def test_a_budget_limit_stops_network_retries(monkeypatch):
+    sent = []
+    monkeypatch.setattr(stockx, "wait_for_stockx_slot", lambda: None)
+    monkeypatch.setattr(stockx.time, "sleep", lambda seconds: None)
+
+    def timeout(*args, **kwargs):
+        sent.append(1)
+        raise requests.ReadTimeout("slow")
+
+    monkeypatch.setattr(stockx.requests, "get", timeout)
+
+    with pytest.raises(requests.ReadTimeout):
+        stockx.stockx_get("https://example.test", max_attempts=2)
+    assert len(sent) == 2
+
+
+def test_the_oauth_helper_routes(monkeypatch):
+    client = stockx_api.app.test_client()
+    monkeypatch.setitem(stockx_api.token_store, "access_token", None)
+    assert client.get("/token").status_code == 401
+    monkeypatch.setitem(stockx_api.token_store, "access_token", "abc")
+    monkeypatch.setitem(stockx_api.token_store, "expires_at", None)
+    assert client.get("/token").get_json() == {"access_token": "abc", "expires_at": None}
+    assert client.get("/callback").status_code == 400
+    # Without STOCKX_CLIENT_ID and NGROK_URL the login link can't be built.
+    monkeypatch.setattr(stockx_api, "CALLBACK_URL", None)
+    assert client.get("/login").status_code == 500
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [SimpleNamespace(status_code=500), requests.ConnectionError("StockX unreachable")],
+    ids=["server-error", "network-error"],
+)
+def test_a_failed_startup_refresh_keeps_the_saved_token(monkeypatch, outcome):
+    for key in ("access_token", "refresh_token", "expires_at"):
+        monkeypatch.setitem(stockx_api.token_store, key, None)
+    monkeypatch.setattr(stockx_api, "load_stockx_tokens",
+                        lambda _path: {"access_token": "saved", "refresh_token": "refresh"})
+
+    def post(*args, **kwargs):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(stockx_api.requests, "post", post)
+
+    assert stockx_api.ensure_valid_token() == "saved"
+    assert stockx_api.token_store["expires_at"] is None

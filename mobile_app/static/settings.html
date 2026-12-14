@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Settings</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('push-consent.mjs') }}"></script>
+  {% if can_sign_out %}<script type="module" src="{{ asset_url('settings.mjs') }}"></script>{% endif %}
+</head>
+<body>
+  {% include "_navigation.html" %}
+  <main>
+    <div class="intro"><h1>Settings</h1></div>
+    <section class="card" aria-labelledby="push-title">
+      <h2 id="push-title">Notifications</h2>
+      <p id="push-unavailable">On iPhone, open InventoryIQ from your Home Screen to manage alerts.</p>
+      <div id="push-consent" hidden>
+        <p>Choose which alerts this device receives.</p>
+        <div class="button-row">
+          <button id="push-enable" type="button">Turn on alerts</button>
+          <button id="push-disable" class="secondary" type="button" hidden>Turn off alerts</button>
+        </div>
+        <fieldset class="notification-choices" id="push-categories" hidden>
+          <legend>Alert types</legend>
+          <label><span>Sales recorded</span><input type="checkbox" role="switch" data-notification-code="sale"></label>
+          <label><span>Sync issues</span><input type="checkbox" role="switch" data-notification-code="sync"></label>
+          <label><span>Repricer issues</span><input type="checkbox" role="switch" data-notification-code="repricer"></label>
+          <label><span>Job issues</span><input type="checkbox" role="switch" data-notification-code="job"></label>
+          <label><span>Scan issues</span><input type="checkbox" role="switch" data-notification-code="scan_issue"></label>
+          <label><span>Completed scans</span><input type="checkbox" role="switch" data-notification-code="scan"></label>
+          <label><span>Daily summaries</span><input type="checkbox" role="switch" data-notification-code="digest"></label>
+          <label><span>Other issues</span><input type="checkbox" role="switch" data-notification-code="generic"></label>
+          <label><span>Other updates</span><input type="checkbox" role="switch" data-notification-code="routine"></label>
+        </fieldset>
+        <button id="push-test" class="secondary" type="button" hidden>Send test alert</button>
+        <button id="push-test-routine" class="secondary" type="button" hidden>Test quiet alert</button>
+        <p id="push-status" class="status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+    {% if can_sign_out %}
+    <section class="card account-settings" aria-labelledby="account-title">
+      <h2 id="account-title">Account</h2>
+      <button id="sign-out" class="secondary" type="button">Sign out</button>
+      <p id="sign-out-status" class="status" role="status" hidden></p>
+    </section>
+    {% endif %}
+  </main>
+</body>
+</html>

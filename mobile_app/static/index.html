@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Scan a box</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  {% if batch_intake_enabled %}<link rel="stylesheet" href="{{ asset_url('batch-motion.css') }}">{% endif %}
+  <script type="module" src="{{ asset_url('app.js') }}"></script>
+  <script type="module" src="{{ asset_url('attention.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('intake-mode.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main>
+
+    <div class="intro"><h1>Scan a box</h1><p id="scan-intro"></p></div>
+
+    <a id="attention-link" class="attention-pill" href="/activity?view=attention" hidden>Needs attention <span id="attention-count" class="count">0</span></a>
+    {% if batch_intake_enabled %}
+    <div class="button-row batch-entry">
+      <button id="batch-start" type="button" class="secondary">Scan a batch</button>
+      <button id="batch-back" type="button" class="secondary" hidden>Back to single scan</button>
+      <button id="batch-discard" class="text-button" type="button" hidden>Discard draft</button>
+    </div>
+    {% endif %}
+    <section id="scanner" class="card" aria-labelledby="scanner-title">
+      <div id="capture-panel">
+      <h2 id="scanner-title" class="visually-hidden">Camera</h2>
+      <div id="camera-frame" class="camera-frame">
+        <span id="camera-state" class="pill" hidden>Camera off</span>
+        <video id="camera" autoplay muted playsinline hidden aria-label="Rear camera preview"></video>
+        <div class="camera-guide" aria-hidden="true"><span></span><p>Fit the barcode in the frame</p></div>
+        <div id="camera-placeholder" class="camera-placeholder"><svg viewBox="0 0 100 56" aria-hidden="true"><path d="M7 15V5h15M78 5h15v10M7 41v10h15M78 51h15V41M22 14v28m7-28v28m9-28v28m5-28v28m10-28v28m9-28v28m5-28v28m11-28v28"/></svg><strong>Ready to scan</strong></div>
+      </div>
+      <div class="button-row"><button id="start-camera" class="primary button-with-icon" type="button">{{ icon("scan") }}<span id="start-camera-label">Start camera</span></button><button id="stop-camera" class="secondary" type="button" disabled>Stop</button></div>
+      <p id="scan-status" class="status" role="status" aria-live="polite"></p>
+      {% if batch_intake_enabled %}<p id="batch-feedback" class="small-note" role="status" hidden></p>{% endif %}
+      <div class="alternatives"><label class="secondary file-button button-with-icon">{{ icon("photo") }}<span>Use a photo</span><input id="photo" type="file" accept="image/*" capture="environment"></label><a class="secondary" id="scan-manual-purchase" href="/inventory">Enter product manually</a></div>
+      <details><summary>Enter barcode manually</summary><form id="manual-form"><label for="manual-code">Barcode number</label><div class="button-row"><input id="manual-code" type="text" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="012345678905" required><button class="secondary" type="submit">Review</button></div></form></details>
+      <p id="connection-note" class="small-note"></p>
+      </div>
+      <div id="candidate-panel" class="candidate-panel" hidden><div id="candidates"></div><button id="skip-candidate" class="text-button" type="button">Scan another pair</button></div>
+      <div id="accepted-panel" class="accepted-panel" hidden><strong>Added</strong><button id="next-pair" class="primary" type="button">Next pair</button></div>
+    </section>
+    {% if batch_intake_enabled %}
+    {% include "_batch_intake.html" %}
+    {% endif %}
+    <section id="scan-history" class="card" aria-labelledby="history-title"><div class="section-heading"><h2 id="history-title">Recent scans</h2><span id="scan-count" class="count">0</span></div><p id="storage-status" class="small-note"></p><ol id="history" class="history"></ol><p id="empty-history" class="empty">No scans yet.</p><button id="undo" class="text-button" type="button" disabled>Undo last scan</button></section>
+    <p id="scan-footer-note" class="small-note"></p>
+  </main>
+</body>
+</html>

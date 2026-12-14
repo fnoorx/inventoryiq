@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>InventoryIQ StockX reader</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 38rem; margin: 3rem auto; padding: 0 1.25rem; color: #18382e; }
+    h1 { font-size: 1.5rem; }
+    p { line-height: 1.5; }
+    #status { padding: 1rem; border: 1px solid #a8c6ba; border-radius: .75rem; background: #f5faf7; }
+  </style>
+</head>
+<body>
+  <h1>InventoryIQ StockX reader</h1>
+  <p>Keep this tab and the local InventoryIQ worker open while scanning. StockX sign-in stays in this Chrome profile.</p>
+  <p id="status" role="status">Connecting to the local worker…</p>
+  <script src="stockx-market-browser.js"></script>
+  <script src="runner.js"></script>
+</body>
+</html>

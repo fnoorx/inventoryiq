@@ -1,20 +1,23 @@
-"""Transactional persistence for temporary shoe-label scan drafts."""
+"""Database persistence for temporary shoe-label scan drafts."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import insert, or_, select, update
 
-from services.database import create_repository_engine, insert_ignoring_conflicts
+from services.database import create_database_engine, insert_ignoring_conflicts
+from services.database_schema import ensure_database_schema
 from services.database_tables import label_scans
 from services.inventory_repository import resolve_database_path, utc_now
 
 
 SCAN_RECEIVED = "received"
+SCAN_EXTRACTED = "extracted"
 SCAN_VERIFIED = "verified"
 SCAN_REVIEW_REQUIRED = "review_required"
 SCAN_CONFLICT = "conflict"
@@ -28,8 +31,8 @@ CONFIRMABLE_SCAN_STATES = {SCAN_VERIFIED, SCAN_REVIEW_REQUIRED}
 @dataclass(frozen=True)
 class LabelScan:
     scan_id: str
-    discord_message_id: str
-    discord_attachment_id: str
+    source_message_id: str
+    source_attachment_id: str
     image_sha256: str
     state: str
     barcode_results: list[dict]
@@ -51,38 +54,43 @@ class LabelScan:
 
 
 class LabelScanRepository:
-    """Run each scan operation in its own explicit transaction."""
+    """Store label scans using the configured SQLAlchemy engine."""
 
     def __init__(self, database_path: str | Path | None = None):
         self.database_path = resolve_database_path(database_path)
         # Only an explicit path overrides DATABASE_URL; related repositories reuse it.
         self.explicit_database_path = database_path
-        self.engine = create_repository_engine(database_path)
+
+        if database_path is not None or not os.getenv("DATABASE_URL", "").strip():
+            ensure_database_schema(self.database_path)
+
+        self.engine = create_database_engine(database_path=database_path)
 
     def create_or_get(
         self,
         *,
-        discord_message_id: str | int,
-        discord_attachment_id: str | int,
+        source_message_id: str | int,
+        source_attachment_id: str | int,
         image_sha256: str,
         supplied_price: float | None,
         location: str,
         purchase_date: str,
     ) -> tuple[LabelScan, bool]:
-        message_id = _required_text(discord_message_id, "Discord message ID")
-        attachment_id = _required_text(discord_attachment_id, "Discord attachment ID")
+        message_id = _required_text(source_message_id, "Source message ID")
+        attachment_id = _required_text(source_attachment_id, "Source attachment ID")
         image_hash = _required_text(image_sha256, "Image SHA-256").lower()
         now = utc_now()
 
         with self.engine.begin() as connection:
-            existing = _find_duplicate(connection, message_id, image_hash)
+            existing = self._find_duplicate(connection, message_id, image_hash)
+
             if existing is None:
                 scan_id = f"SCAN-{uuid4().hex[:16].upper()}"
                 inserted = connection.execute(
                     insert_ignoring_conflicts(connection, label_scans).values(
                         scan_id=scan_id,
-                        discord_message_id=message_id,
-                        discord_attachment_id=attachment_id,
+                        source_message_id=message_id,
+                        source_attachment_id=attachment_id,
                         image_sha256=image_hash,
                         state=SCAN_RECEIVED,
                         validation_status=SCAN_RECEIVED,
@@ -93,15 +101,18 @@ class LabelScanRepository:
                         updated_at=now,
                     )
                 ).first()
+
                 if inserted is not None:
-                    return _scan_from_row(_select_scan(connection, scan_id)), True
+                    row = connection.execute(
+                        select(label_scans).where(label_scans.c.scan_id == scan_id)
+                    ).mappings().one()
+                    return _scan_from_row(row), True
 
                 # A concurrent upload stored the same message or image first.
-                existing = _find_duplicate(connection, message_id, image_hash)
+                existing = self._find_duplicate(connection, message_id, image_hash)
                 if existing is None:
                     raise RuntimeError("Label scan insert conflicted without a duplicate.")
 
-            # Re-sending the same photo with a price updates the open draft.
             if (
                 supplied_price is not None
                 and existing["linked_inventory_id"] is None
@@ -117,12 +128,36 @@ class LabelScanRepository:
                         updated_at=now,
                     )
                 )
-                existing = _select_scan(connection, existing["scan_id"])
+
+                existing = connection.execute(
+                    select(label_scans).where(
+                        label_scans.c.scan_id == existing["scan_id"]
+                    )
+                ).mappings().one()
+
             return _scan_from_row(existing), False
 
+    @staticmethod
+    def _find_duplicate(connection, message_id: str, image_hash: str):
+        return connection.execute(
+            select(label_scans)
+            .where(
+                or_(
+                    label_scans.c.source_message_id == message_id,
+                    label_scans.c.image_sha256 == image_hash,
+                )
+            )
+            .limit(1)
+        ).mappings().first()
+
     def get(self, scan_id: str) -> LabelScan | None:
+        normalized_id = str(scan_id).strip().upper()
+
         with self.engine.connect() as connection:
-            row = _select_scan(connection, str(scan_id).strip().upper())
+            row = connection.execute(
+                select(label_scans).where(label_scans.c.scan_id == normalized_id)
+            ).mappings().first()
+
         return _scan_from_row(row) if row else None
 
     def save_analysis(
@@ -140,6 +175,7 @@ class LabelScanRepository:
         warnings: list[str],
         error_details: str | None = None,
     ) -> LabelScan:
+        now = utc_now()
         self._update(
             scan_id,
             state=state,
@@ -152,7 +188,7 @@ class LabelScanRepository:
             validation_status=validation_status,
             warning_details_json=_json_dump(warnings),
             error_details=error_details,
-            updated_at=utc_now(),
+            updated_at=now,
         )
         return self._get_required(scan_id)
 
@@ -177,13 +213,21 @@ class LabelScanRepository:
     def mark_confirmed(self, scan_id: str, inventory_id: str) -> LabelScan:
         normalized_id = str(scan_id).strip().upper()
         now = utc_now()
+
         with self.engine.begin() as connection:
-            row = _select_scan(connection, normalized_id)
+            row = connection.execute(
+                select(label_scans).where(label_scans.c.scan_id == normalized_id)
+            ).mappings().first()
+
             if row is None:
                 raise KeyError(f"Label scan was not found: {scan_id}")
+
             linked = row["linked_inventory_id"]
             if linked and linked != inventory_id:
-                raise ValueError(f"Scan {scan_id} is already linked to inventory item {linked}")
+                raise ValueError(
+                    f"Scan {scan_id} is already linked to inventory item {linked}"
+                )
+
             connection.execute(
                 update(label_scans)
                 .where(label_scans.c.scan_id == normalized_id)
@@ -195,7 +239,12 @@ class LabelScanRepository:
                     updated_at=now,
                 )
             )
-            return _scan_from_row(_select_scan(connection, normalized_id))
+
+            updated = connection.execute(
+                select(label_scans).where(label_scans.c.scan_id == normalized_id)
+            ).mappings().one()
+
+        return _scan_from_row(updated)
 
     def mark_cancelled(self, scan_id: str) -> LabelScan:
         scan = self._get_required(scan_id)
@@ -219,15 +268,28 @@ class LabelScanRepository:
         )
         return self._get_required(scan_id)
 
-    def _update(self, scan_id: str, *, require_unlinked: bool = False, **values: object) -> None:
+    def _update(
+        self,
+        scan_id: str,
+        *,
+        require_unlinked: bool = False,
+        **values: object,
+    ) -> None:
         normalized_id = str(scan_id).strip().upper()
-        statement = update(label_scans).where(label_scans.c.scan_id == normalized_id)
+        statement = update(label_scans).where(
+            label_scans.c.scan_id == normalized_id
+        )
+
         if require_unlinked:
             statement = statement.where(label_scans.c.linked_inventory_id.is_(None))
+
         with self.engine.begin() as connection:
             result = connection.execute(statement.values(**values))
+
             if result.rowcount != 1:
-                raise KeyError(f"Label scan was not found or cannot be changed: {normalized_id}")
+                raise KeyError(
+                    f"Label scan was not found or cannot be changed: {normalized_id}"
+                )
 
     def _get_required(self, scan_id: str) -> LabelScan:
         scan = self.get(scan_id)
@@ -236,31 +298,12 @@ class LabelScanRepository:
         return scan
 
 
-def _find_duplicate(connection, message_id: str, image_hash: str):
-    return connection.execute(
-        select(label_scans)
-        .where(
-            or_(
-                label_scans.c.discord_message_id == message_id,
-                label_scans.c.image_sha256 == image_hash,
-            )
-        )
-        .limit(1)
-    ).mappings().first()
-
-
-def _select_scan(connection, scan_id: str):
-    return connection.execute(
-        select(label_scans).where(label_scans.c.scan_id == scan_id)
-    ).mappings().first()
-
-
 def _scan_from_row(row) -> LabelScan:
     values = dict(row)
     return LabelScan(
         scan_id=values["scan_id"],
-        discord_message_id=values["discord_message_id"],
-        discord_attachment_id=values["discord_attachment_id"],
+        source_message_id=values["source_message_id"],
+        source_attachment_id=values["source_attachment_id"],
         image_sha256=values["image_sha256"],
         state=values["state"],
         barcode_results=_json_load(values.get("barcode_results_json"), []),

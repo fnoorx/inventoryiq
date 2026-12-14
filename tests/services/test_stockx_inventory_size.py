@@ -11,11 +11,11 @@ def test_product_lookup_selects_exact_style_instead_of_first_search_result(monke
             "products": [
                 {
                     "productId": "closest-product",
-                    "styleId": "QX1007-601",
+                    "styleId": "ZZ0011-911",
                 },
                 {
                     "productId": "exact-product",
-                    "styleId": "qx1007 600",
+                    "styleId": "zz0011 910",
                 },
             ]
         },
@@ -23,7 +23,7 @@ def test_product_lookup_selects_exact_style_instead_of_first_search_result(monke
     monkeypatch.setattr(stockx, "stockx_get", lambda *args, **kwargs: response)
     monkeypatch.setattr(stockx, "get_headers", lambda: {})
 
-    assert stockx.get_product_id("QX1007-600") == "exact-product"
+    assert stockx.get_productId("ZZ0011-910") == "exact-product"
 
 
 def test_product_lookup_returns_none_when_stockx_only_returns_close_matches(monkeypatch):
@@ -33,7 +33,7 @@ def test_product_lookup_returns_none_when_stockx_only_returns_close_matches(monk
             "products": [
                 {
                     "productId": "closest-product",
-                    "styleId": "QX1007-601",
+                    "styleId": "ZZ0011-911",
                 }
             ]
         },
@@ -41,7 +41,7 @@ def test_product_lookup_returns_none_when_stockx_only_returns_close_matches(monk
     monkeypatch.setattr(stockx, "stockx_get", lambda *args, **kwargs: response)
     monkeypatch.setattr(stockx, "get_headers", lambda: {})
 
-    assert stockx.get_product_id("QX1007-600") is None
+    assert stockx.get_productId("ZZ0011-910") is None
 
 
 def test_product_lookup_accepts_either_member_of_combined_stockx_style(monkeypatch):
@@ -51,7 +51,7 @@ def test_product_lookup_accepts_either_member_of_combined_stockx_style(monkeypat
             "products": [
                 {
                     "productId": "combined-product",
-                    "styleId": "QX1004-400/QX1003-400",
+                    "styleId": "ZZ0002-910/ZZ0005-910",
                 }
             ]
         },
@@ -59,15 +59,15 @@ def test_product_lookup_accepts_either_member_of_combined_stockx_style(monkeypat
     monkeypatch.setattr(stockx, "stockx_get", lambda *args, **kwargs: response)
     monkeypatch.setattr(stockx, "get_headers", lambda: {})
 
-    assert stockx.get_product_id("QX1004-400") == "combined-product"
-    assert stockx.get_product_id("QX1003-400") == "combined-product"
-    assert stockx.get_product_id("QX1004-400/QX1003-400") == "combined-product"
+    assert stockx.get_productId("ZZ0002-910") == "combined-product"
+    assert stockx.get_productId("ZZ0005-910") == "combined-product"
+    assert stockx.get_productId("ZZ0002-910/ZZ0005-910") == "combined-product"
 
 
 def test_combined_style_query_does_not_accept_partially_overlapping_result():
     assert not stockx.market_style_codes_match(
-        "QX1004-400/QX1003-400",
-        "QX1004-400/DIFFERENT-001",
+        "ZZ0002-910/ZZ0005-910",
+        "ZZ0002-910/DIFFERENT-001",
     )
 
 
@@ -82,28 +82,28 @@ def test_variant_lookup_matches_normalized_inventory_size(monkeypatch):
     monkeypatch.setattr(stockx, "stockx_get", lambda *args, **kwargs: response)
     monkeypatch.setattr(stockx, "get_headers", lambda: {})
 
-    assert stockx.get_variant_id("product-1", "10") == "variant-10"
+    assert stockx.get_variant_Id("product-1", "10") == "variant-10"
 
 
 def test_market_lookup_does_not_fall_back_to_all_sizes_when_size_is_missing(monkeypatch):
-    monkeypatch.setattr(stockx, "get_product_id", lambda style_code: "product-1")
-    monkeypatch.setattr(stockx, "get_variant_id", lambda product_id, size: None)
+    monkeypatch.setattr(stockx, "get_productId", lambda style_code: "product-1")
+    monkeypatch.setattr(stockx, "get_variant_Id", lambda product_id, size: None)
     get_product_market_data = Mock()
     monkeypatch.setattr(stockx, "get_product_market_data", get_product_market_data)
 
-    assert stockx.get_market_data("QX1001-200", "10") is None
+    assert stockx.get_market_data("ZZ0004-913", "10") is None
     get_product_market_data.assert_not_called()
 
 
 def test_detailed_market_lookup_reuses_inventory_product_identity(monkeypatch):
     get_product_id = Mock()
-    monkeypatch.setattr(stockx, "get_product_id", get_product_id)
+    monkeypatch.setattr(stockx, "get_productId", get_product_id)
     monkeypatch.setattr(
         stockx,
         "get_product_details",
         lambda product_id: {
-            "title": "Aether Trail Test",
-            "styleId": "QX1001-200",
+            "title": "Brand Basic Test",
+            "styleId": "ZZ0004-913",
         },
     )
     monkeypatch.setattr(
@@ -113,15 +113,15 @@ def test_detailed_market_lookup_reuses_inventory_product_identity(monkeypatch):
     )
 
     details = stockx.get_market_data_details(
-        "QX1001-200",
+        "ZZ0004-913",
         "10",
         product_id="product-1",
-        product_name="Aether Trail Test",
+        product_name="Brand Basic Test",
     )
 
     assert details == stockx.StockxMarketDetails(
-        product_name="Aether Trail Test",
-        style_code="QX1001-200",
+        product_name="Brand Basic Test",
+        style_code="ZZ0004-913",
         size="10",
         market_data={"lowest_ask": 150},
     )
@@ -135,8 +135,8 @@ def test_detailed_inventory_lookup_uses_stored_variant_without_listing_variants(
         stockx,
         "get_product_details",
         lambda product_id: {
-            "title": "Aether Trail Test",
-            "styleId": "QX1001-200",
+            "title": "Brand Basic Test",
+            "styleId": "ZZ0004-913",
         },
     )
     variant_market = Mock(return_value={"lowest_ask": 150})
@@ -145,10 +145,10 @@ def test_detailed_inventory_lookup_uses_stored_variant_without_listing_variants(
     monkeypatch.setattr(stockx, "get_market_data_for_product", size_lookup)
 
     details = stockx.get_market_data_details(
-        "QX1001-200",
+        "ZZ0004-913",
         "10",
         product_id="product-1",
-        product_name="Aether Trail Test",
+        product_name="Brand Basic Test",
         variant_id="variant-10",
     )
 
@@ -162,8 +162,8 @@ def test_detailed_inventory_lookup_falls_back_when_stored_variant_is_stale(monke
         stockx,
         "get_product_details",
         lambda product_id: {
-            "title": "Aether Trail Test",
-            "styleId": "QX1001-200",
+            "title": "Brand Basic Test",
+            "styleId": "ZZ0004-913",
         },
     )
     monkeypatch.setattr(stockx, "get_product_market_data", lambda *_args: None)
@@ -171,7 +171,7 @@ def test_detailed_inventory_lookup_falls_back_when_stored_variant_is_stale(monke
     monkeypatch.setattr(stockx, "get_market_data_for_product", size_lookup)
 
     details = stockx.get_market_data_details(
-        "QX1001-200",
+        "ZZ0004-913",
         "10",
         product_id="product-1",
         variant_id="stale-variant",
@@ -188,13 +188,13 @@ def test_detailed_market_lookup_rejects_mismatched_returned_style(monkeypatch):
         "get_product_details",
         lambda product_id: {
             "title": "Completely Different Product",
-            "styleId": "QX1007-601",
+            "styleId": "ZZ0011-911",
         },
     )
     monkeypatch.setattr(stockx, "get_market_data_for_product", get_market_data)
 
     details = stockx.get_market_data_details(
-        "QX1007-600",
+        "ZZ0011-910",
         product_id="closest-product",
         product_name="Stored Product",
     )
@@ -210,8 +210,8 @@ def test_detailed_market_lookup_accepts_individual_member_and_displays_returned_
         stockx,
         "get_product_details",
         lambda product_id: {
-            "title": "Aether Trail Test",
-            "styleId": "QX1004-400/QX1003-400",
+            "title": "Brand Basic Test",
+            "styleId": "ZZ0002-910/ZZ0005-910",
         },
     )
     monkeypatch.setattr(
@@ -221,14 +221,14 @@ def test_detailed_market_lookup_accepts_individual_member_and_displays_returned_
     )
 
     details = stockx.get_market_data_details(
-        "QX1003-400",
+        "ZZ0005-910",
         "10",
         product_id="combined-product",
     )
 
     assert details == stockx.StockxMarketDetails(
-        product_name="Aether Trail Test",
-        style_code="QX1004-400/QX1003-400",
+        product_name="Brand Basic Test",
+        style_code="ZZ0002-910/ZZ0005-910",
         size="10",
         market_data={"lowest_ask": 150},
     )

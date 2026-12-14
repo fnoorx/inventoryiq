@@ -1,7 +1,4 @@
-"""Run one database job with the deployed task definition and report its exit code.
-
-The AWS region comes from the usual AWS configuration (``AWS_REGION`` or your profile).
-"""
+"""Run one database job with the deployed task definition and report its exit code."""
 
 import argparse
 import json
@@ -19,8 +16,8 @@ def main():
         outputs = {key: item["value"] for key, item in json.load(source).items()}
     if not args.command:
         parser.error("Supply the container command after --outputs FILE")
-    ecs = boto3.client("ecs")
-    logs = boto3.client("logs")
+    ecs = boto3.client("ecs", region_name="ca-central-1")
+    logs = boto3.client("logs", region_name="ca-central-1")
     cluster = outputs["ecs_cluster_name"]
     response = ecs.run_task(
         cluster=cluster, taskDefinition=outputs["ecs_task_definition_arn"],
@@ -54,7 +51,7 @@ def main():
     try:
         stream = "ecs/bot/" + arn.rsplit("/", 1)[-1]
         events = logs.get_log_events(
-            logGroupName=f"/ecs/{cluster}", logStreamName=stream, startFromHead=True,
+            logGroupName="/ecs/inventory-iq-production", logStreamName=stream, startFromHead=True,
         )["events"]
         for event in events:
             print(event["message"])

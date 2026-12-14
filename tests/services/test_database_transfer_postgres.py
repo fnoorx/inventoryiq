@@ -1,8 +1,9 @@
 """Round-trip integration test; use only a disposable local PostgreSQL database.
 
 Set TEST_TRANSFER_POSTGRES_DATABASE_URL to an Alembic-migrated, empty database
-whose name starts with inventoryiq_transfer_test. Test rows are removed afterward.
+whose name starts with inventoryiq_m3_roundtrip. Test rows are removed afterward.
 """
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ from scripts.database_transfer import (
     transfer_database,
 )
 from services.database_tables import (
+    inventory_audit,
     inventory_id_sequence,
     inventory_units,
     label_scans,
@@ -36,7 +38,13 @@ pytestmark = pytest.mark.skipif(
     not POSTGRES_URL,
     reason="TEST_TRANSFER_POSTGRES_DATABASE_URL is not configured",
 )
-TABLES = (inventory_id_sequence, inventory_units, label_scans, processed_stockx_orders)
+TABLES = (
+    inventory_id_sequence,
+    inventory_units,
+    inventory_audit,
+    label_scans,
+    processed_stockx_orders,
+)
 
 
 @pytest.fixture
@@ -45,9 +53,9 @@ def postgres_destination():
     if (
         url.get_backend_name() != "postgresql"
         or url.host not in {"127.0.0.1", "localhost", "::1"}
-        or not (url.database or "").startswith("inventoryiq_transfer_test")
+        or not (url.database or "").startswith("inventoryiq_m3_roundtrip")
     ):
-        pytest.fail("Use a disposable local inventoryiq_transfer_test database")
+        pytest.fail("Use a disposable local inventoryiq_m3_roundtrip database")
 
     engine = create_engine(url)
     try:
@@ -58,7 +66,8 @@ def postgres_destination():
         finally:
             with engine.begin() as connection:
                 connection.execute(text(
-                    "TRUNCATE label_scans, inventory_units, inventory_id_sequence, "
+                    "TRUNCATE carton_shipments, app_shipments, app_sale_items, app_sales, packing_items, packing_cartons, "
+                    "label_scans, inventory_audit, inventory_units, inventory_id_sequence, "
                     "processed_stockx_orders RESTART IDENTITY"
                 ))
     finally:
@@ -100,12 +109,19 @@ def seed_transfer_source(source_engine):
             source_identifier="synthetic-source", stockx_product_id="test-product",
             stockx_variant_id="test-variant", sheet_row=7,
             sheet_sync_status="retry_pending", sheet_sync_error="Synthetic timeout",
-            discord_message_id="test-message", created_at=timestamp,
+            source_message_id="test-message", created_at=timestamp,
             updated_at=timestamp, sheet_synced_at=None,
+            floor_override=Decimal("150.50"), repricer_blocked=True,
+            repricer_block_reason="Total Cost is blank",
+        ))
+        connection.execute(insert(inventory_audit).values(
+            audit_id="synthetic-audit", inventory_id="INV-000042",
+            field="floor_override", old_value=None, new_value="150.50",
+            source="sheet", changed_at=timestamp,
         ))
         connection.execute(insert(label_scans).values(
-            scan_id="SCAN-ROUNDTRIP", discord_message_id="test-scan-message",
-            discord_attachment_id="test-attachment", image_sha256="a" * 64,
+            scan_id="SCAN-ROUNDTRIP", source_message_id="test-scan-message",
+            source_attachment_id="test-attachment", image_sha256="a" * 64,
             state="confirmed", barcode_results_json='["synthetic-barcode"]',
             raw_vision_json='{"test": true}',
             normalized_extraction_json='{"style_code": "TEST-042"}',

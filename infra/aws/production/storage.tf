@@ -45,6 +45,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "deployment" {
     filter { prefix = "database-backups/" }
     expiration { days = 90 }
   }
+  dynamic "rule" {
+    for_each = var.phone_feed_enabled ? [1] : []
+    content {
+      id     = "expire-feed-snapshot-versions"
+      status = "Enabled"
+      filter { prefix = "feed/versions/" }
+      expiration { days = 90 }
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "task_storage" {
@@ -52,9 +61,12 @@ resource "aws_iam_role_policy" "task_storage" {
   role = aws_iam_role.ecs_task.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.deployment.arn}/migration/*"] },
+      ], var.phone_app_enabled && var.phone_feed_enabled ? [
+      { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.deployment.arn}/feed/*"] },
+      ] : [], [
       { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${aws_s3_bucket.deployment.arn}/database-backups/*"] },
-    ]
+    ])
   })
 }

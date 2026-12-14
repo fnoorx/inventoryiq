@@ -1,5 +1,7 @@
-discord.py
 flask
+Authlib>=1.6.9,<2
+pywebpush>=2.5,<3
+waitress>=3.0.2,<4
 google-auth
 gspread
 openai>=1.54.0
@@ -7,6 +9,7 @@ opencv-python-headless>=4.10.0
 pydantic>=2.8.0
 python-dotenv
 requests
+reportlab>=4.4,<6
 selenium
 zxing-cpp>=2.3.0
 SQLAlchemy>=2.0,<3

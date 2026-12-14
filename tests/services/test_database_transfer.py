@@ -151,8 +151,8 @@ def test_transfer_preserves_all_rows_and_rolls_back_on_failure(engine, fail_midw
         ])
         insert_inventory(source, "INV-000001")
         source.execute(insert(label_scans).values(
-            scan_id="SCAN-TEST", discord_message_id="message-test",
-            discord_attachment_id="attachment-test", image_sha256="a" * 64,
+            scan_id="SCAN-TEST", source_message_id="message-test",
+            source_attachment_id="attachment-test", image_sha256="a" * 64,
             state="confirmed", location="Test", purchase_date="2026-09-26",
             linked_inventory_id="INV-000001",
             created_at="2026-09-26T00:00:00+00:00",
@@ -273,8 +273,8 @@ def test_destination_with_data_is_rejected_without_removing_it(engine, table):
         else:
             connection.execute(insert(table).values(
                 scan_id="SCAN-TEST",
-                discord_message_id="message-test",
-                discord_attachment_id="attachment-test",
+                source_message_id="message-test",
+                source_attachment_id="attachment-test",
                 image_sha256="a" * 64,
                 state="received",
                 location="Test",
@@ -301,8 +301,8 @@ def test_scan_link_validation(engine, linked_id, expected):
         connection.execute(
             insert(label_scans).values(
                 scan_id="SCAN-TEST",
-                discord_message_id="message-test",
-                discord_attachment_id="attachment-test",
+                source_message_id="message-test",
+                source_attachment_id="attachment-test",
                 image_sha256="a" * 64,
                 state="received" if linked_id is None else "confirmed",
                 location="Test",
@@ -440,3 +440,27 @@ def test_summary_reports_empty_database_and_highest_allocation():
             assert summarize_database(connection) == DatabaseSummary(0, 0, 0, 42)
     finally:
         engine.dispose()
+
+
+def test_a_source_from_before_the_repricer_tables_copies_them_as_empty(tmp_path):
+    """An older backup (schema v5) has no repricer tables; the transfer must not crash."""
+    from services.database_tables import repricer_decisions, repricer_runs, repricer_state
+
+    newest = {repricer_state.name, repricer_runs.name, repricer_decisions.name}
+    source_engine = create_engine("sqlite:///:memory:")
+    metadata.create_all(source_engine, tables=[t for t in metadata.sorted_tables if t.name not in newest])
+    destination_engine = create_engine("sqlite:///:memory:")
+    metadata.create_all(destination_engine)
+    try:
+        with source_engine.begin() as source:
+            source.execute(insert(inventory_id_sequence).values(sequence_number=1, allocated_at="2026-09-26"))
+            insert_inventory(source, "INV-000001")
+        with source_engine.connect() as source:
+            assert transfer_database(source, destination_engine, dry_run=False) == DatabaseSummary(1, 0, 0, 1)
+        with destination_engine.connect() as destination:
+            assert destination.execute(select(inventory_units.c.inventory_id)).scalars().all() == ["INV-000001"]
+            for table in (repricer_state, repricer_runs, repricer_decisions):
+                assert destination.execute(select(table)).first() is None
+    finally:
+        source_engine.dispose()
+        destination_engine.dispose()

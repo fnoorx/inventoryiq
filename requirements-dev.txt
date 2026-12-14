@@ -1,2 +1,4 @@
 -r requirements.txt
+# Test tools are installed separately from the application image.
 pytest
+hypothesis>=6.100,<7

@@ -1,4 +1,4 @@
-"""In-memory validation and preprocessing for Discord shoe-label photos."""
+"""In-memory validation and preprocessing for legacy shoe-label photos."""
 
 from __future__ import annotations
 
@@ -142,8 +142,6 @@ def rotate_image(image: np.ndarray, quarter_turns_clockwise: int) -> np.ndarray:
 
 
 def find_label_quadrilateral(image: np.ndarray) -> np.ndarray | None:
-    """Locate the label as the largest convex, wide four-sided contour in the photo."""
-
     height, width = image.shape[:2]
     image_area = float(height * width)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)

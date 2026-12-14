@@ -1,5 +1,3 @@
-# Local PostgreSQL for trying the PostgreSQL code path. Not used by default.
-# Set DATABASE_URL=postgresql+psycopg://inventoryiq:local-development-only@127.0.0.1:5432/inventoryiq
 services:
   postgres:
     image: postgres:17

@@ -31,13 +31,13 @@ def fake_preprocess(_data, **_kwargs):
     return [ImageVariant("original", b"jpeg", "image/jpeg", 100, 50)]
 
 
-def meridian_vision(style="QX1002-300"):
+def samplex_vision(style="ZZ0003-903"):
     return VisionLabelExtraction(
-        brand="Aether",
-        product_name="W Aether Meridian Pace 3",
+        brand="Brand",
+        product_name="W Brand Sample X 3",
         raw_style_code=style.replace("-", " "),
         normalized_style_code=style,
-        upc_candidates=["0200000000028"],
+        upc_candidates=["0040000000013"],
         sizes=[
             VisibleSize(system="US_W", value="9"),
             VisibleSize(system="US_M", value="7.5"),
@@ -45,21 +45,21 @@ def meridian_vision(style="QX1002-300"):
             VisibleSize(system="EU", value="40.5"),
             VisibleSize(system="CM", value="26"),
         ],
-        raw_visible_text="W AETHER MERIDIAN PACE 3 QX1002 300 W 9 M 7.5",
+        raw_visible_text="W BRAND SAMPLE X 3 ZZ0003 903 W 9 M 7.5",
         warnings=[],
         unreadable_fields=[],
     )
 
 
-def meridian_lookup(style="QX1002-300"):
+def samplex_lookup(style="ZZ0003-903"):
     return StockxGtinLookupResult(
-        gtin="0200000000028",
-        product_id="product-meridian",
+        gtin="0040000000013",
+        product_id="product-samplex",
         variant_id="variant-9w",
         variant_value="W 9",
         normalized_size="9W",
-        title="Aether Meridian Pace 3 Mist Grey (Women's)",
-        brand="Aether",
+        title="Brand Sample X 3 White Gray (Women's)",
+        brand="Brand",
         style_id=style,
         product_type="sneakers",
     )
@@ -67,11 +67,11 @@ def meridian_lookup(style="QX1002-300"):
 
 def local_barcode(valid=True):
     return BarcodeResult(
-        text="0200000000028" if valid else "0200000000029",
+        text="0040000000013" if valid else "0040000000014",
         format="EAN13",
         source_variant="original",
         valid_checksum=valid,
-        gtin="0200000000028" if valid else "0200000000029",
+        gtin="0040000000013" if valid else "0040000000014",
     )
 
 
@@ -88,19 +88,19 @@ def market_values():
 def process(tmp_path, **overrides):
     repository = overrides.pop("scan_repository", LabelScanRepository(tmp_path / "bot.db"))
     kwargs = {
-        "discord_message_id": "message-1",
-        "discord_attachment_id": "attachment-1",
+        "source_message_id": "message-1",
+        "source_attachment_id": "attachment-1",
         "image_bytes": b"fixture-image",
         "filename": "label.jpg",
         "content_type": "image/jpeg",
         "supplied_price": None,
-        "location": "DEMO",
+        "location": "S1",
         "purchase_date": "07/21/2026",
         "scan_repository": repository,
         "preprocess_fn": fake_preprocess,
         "barcode_decoder_fn": lambda _variants: [local_barcode()],
-        "vision_extractor_fn": lambda _variants: meridian_vision(),
-        "gtin_lookup_fn": lambda _gtin: meridian_lookup(),
+        "vision_extractor_fn": lambda _variants: samplex_vision(),
+        "gtin_lookup_fn": lambda _gtin: samplex_lookup(),
         "market_data_fn": lambda _product, _variant: market_values(),
     }
     kwargs.update(overrides)
@@ -113,7 +113,7 @@ def test_barcode_and_visible_evidence_verify_exact_variant(tmp_path):
     result = process(tmp_path, market_data_fn=market)
 
     assert result.scan.state == SCAN_VERIFIED
-    assert result.scan.stockx_product_id == "product-meridian"
+    assert result.scan.stockx_product_id == "product-samplex"
     assert result.scan.stockx_variant_id == "variant-9w"
     assert result.scan.normalized_extraction["selected_size"] == "9W"
     assert [size["normalized"] for size in result.scan.normalized_extraction["printed_sizes"][:2]] == [
@@ -121,42 +121,42 @@ def test_barcode_and_visible_evidence_verify_exact_variant(tmp_path):
         "7.5",
     ]
     assert result.estimate is None
-    market.assert_called_once_with("product-meridian", "variant-9w")
+    market.assert_called_once_with("product-samplex", "variant-9w")
 
 
-def test_second_supplied_turfline_label_verifies_style_and_size(tmp_path):
+def test_dual_size_label_verifies_style_and_size(tmp_path):
     vision = VisionLabelExtraction(
-        brand="Aether",
-        product_name="Aether Turfline Pro",
-        raw_style_code="QX1008 700",
-        normalized_style_code="QX1008-700",
-        upc_candidates=["0200000000035"],
+        brand="Brand",
+        product_name="Brand Trainer C",
+        raw_style_code="ZZ0008 903",
+        normalized_style_code="ZZ0008-903",
+        upc_candidates=["0040000000020"],
         sizes=[
             VisibleSize(system="US_M", value="8.5"),
             VisibleSize(system="UK", value="7.5"),
             VisibleSize(system="EU", value="42"),
             VisibleSize(system="CM", value="26.5"),
         ],
-        raw_visible_text="TURFLINE PRO QX1008 700 8.5",
+        raw_visible_text="TRAINER C ZZ0008 903 8.5",
         warnings=[],
         unreadable_fields=[],
     )
     barcode = BarcodeResult(
-        text="0200000000035",
+        text="0040000000020",
         format="EAN13",
         source_variant="original",
         valid_checksum=True,
-        gtin="0200000000035",
+        gtin="0040000000020",
     )
     lookup = StockxGtinLookupResult(
-        gtin="0200000000035",
-        product_id="product-turfline",
+        gtin="0040000000020",
+        product_id="product-model-c",
         variant_id="variant-8-5",
         variant_value="M 8.5",
         normalized_size="8.5",
-        title="Aether Turfline Pro Ivory",
-        brand="Aether",
-        style_id="QX1008-700",
+        title="Brand Trainer C Sample White",
+        brand="Brand",
+        style_id="ZZ0008-903",
         product_type="sneakers",
     )
 
@@ -168,12 +168,12 @@ def test_second_supplied_turfline_label_verifies_style_and_size(tmp_path):
     )
 
     assert result.scan.state == SCAN_VERIFIED
-    assert result.scan.normalized_extraction["style_code"] == "QX1008-700"
+    assert result.scan.normalized_extraction["style_code"] == "ZZ0008-903"
     assert result.scan.normalized_extraction["selected_size"] == "8.5"
 
 
 def test_dual_womens_and_mens_sizes_are_kept_distinct():
-    assert stockx_size_candidates(meridian_vision()) == ["9W", "7.5"]
+    assert stockx_size_candidates(samplex_vision()) == ["9W", "7.5"]
 
 
 def test_barcode_failure_uses_visible_style_and_requires_review(tmp_path):
@@ -184,14 +184,14 @@ def test_barcode_failure_uses_visible_style_and_requires_review(tmp_path):
     result = process(
         tmp_path,
         barcode_decoder_fn=lambda _variants: [],
-        vision_extractor_fn=lambda _variants: meridian_vision().model_copy(
+        vision_extractor_fn=lambda _variants: samplex_vision().model_copy(
             update={"upc_candidates": []}
         ),
-        product_id_fn=lambda style: "product-meridian" if style == "QX1002-300" else None,
+        product_id_fn=lambda style: "product-samplex" if style == "ZZ0003-903" else None,
         product_details_fn=lambda _product: {
-            "title": "Aether Meridian Pace 3 (Women's)",
-            "styleId": "QX1002-300",
-            "brand": "Aether",
+            "title": "Brand Sample X 3 (Women's)",
+            "styleId": "ZZ0003-903",
+            "brand": "Brand",
             "productType": "sneakers",
         },
         variant_match_fn=variant_lookup,
@@ -200,20 +200,20 @@ def test_barcode_failure_uses_visible_style_and_requires_review(tmp_path):
     assert result.scan.state == SCAN_REVIEW_REQUIRED
     assert result.scan.stockx_variant_id == "variant-9w"
     assert "confirm the selected" in " ".join(result.scan.warnings)
-    variant_lookup.assert_called_once_with("product-meridian", ["9W", "7.5"])
+    variant_lookup.assert_called_once_with("product-samplex", ["9W", "7.5"])
 
 
 def test_invalid_check_digit_is_ignored_before_style_fallback(tmp_path):
     result = process(
         tmp_path,
         barcode_decoder_fn=lambda _variants: [local_barcode(valid=False)],
-        vision_extractor_fn=lambda _variants: meridian_vision().model_copy(
+        vision_extractor_fn=lambda _variants: samplex_vision().model_copy(
             update={"upc_candidates": []}
         ),
-        product_id_fn=lambda _style: "product-meridian",
+        product_id_fn=lambda _style: "product-samplex",
         product_details_fn=lambda _product: {
-            "title": "Meridian",
-            "styleId": "QX1002-300",
+            "title": "SampleX",
+            "styleId": "ZZ0003-903",
             "productType": "sneakers",
         },
         variant_match_fn=lambda _product, _sizes: [
@@ -228,7 +228,7 @@ def test_invalid_check_digit_is_ignored_before_style_fallback(tmp_path):
 def test_barcode_and_visible_style_conflict_cannot_be_confirmed(tmp_path):
     result = process(
         tmp_path,
-        vision_extractor_fn=lambda _variants: meridian_vision("QX1008-700"),
+        vision_extractor_fn=lambda _variants: samplex_vision("ZZ0008-903"),
     )
 
     assert result.scan.state == SCAN_CONFLICT
@@ -245,7 +245,7 @@ def test_barcode_and_visible_style_conflict_cannot_be_confirmed(tmp_path):
 def test_barcode_and_visible_product_name_conflict(tmp_path):
     result = process(
         tmp_path,
-        vision_extractor_fn=lambda _variants: meridian_vision().model_copy(
+        vision_extractor_fn=lambda _variants: samplex_vision().model_copy(
             update={"product_name": "Completely Different Boot"}
         ),
     )
@@ -258,13 +258,13 @@ def test_multiple_visible_variant_matches_are_a_conflict(tmp_path):
     result = process(
         tmp_path,
         barcode_decoder_fn=lambda _variants: [],
-        vision_extractor_fn=lambda _variants: meridian_vision().model_copy(
+        vision_extractor_fn=lambda _variants: samplex_vision().model_copy(
             update={"upc_candidates": []}
         ),
-        product_id_fn=lambda _style: "product-meridian",
+        product_id_fn=lambda _style: "product-samplex",
         product_details_fn=lambda _product: {
-            "title": "Meridian",
-            "styleId": "QX1002-300",
+            "title": "SampleX",
+            "styleId": "ZZ0003-903",
             "productType": "sneakers",
         },
         variant_match_fn=lambda _product, _sizes: [
@@ -314,7 +314,7 @@ def test_confirmation_creates_exactly_one_permanent_id(tmp_path):
     assert len(sheet.batch_updates) == 1
     next_item, _ = inventory_repository.create_unit(
         InventoryUnitInput(
-            location="DEMO",
+            location="S1",
             purchase_date="07/21/2026",
             item_type="Footwear",
             style_code="TEST-001",
@@ -375,28 +375,28 @@ def test_scan_migration_and_identity_deduplication_are_idempotent(tmp_path):
     database = tmp_path / "bot.db"
     first_repository = LabelScanRepository(database)
     scan, created = first_repository.create_or_get(
-        discord_message_id="message-1",
-        discord_attachment_id="attachment-1",
+        source_message_id="message-1",
+        source_attachment_id="attachment-1",
         image_sha256="a" * 64,
         supplied_price=None,
-        location="DEMO",
+        location="S1",
         purchase_date="07/21/2026",
     )
     second_repository = LabelScanRepository(database)
     repeated_message, message_created = second_repository.create_or_get(
-        discord_message_id="message-1",
-        discord_attachment_id="attachment-1",
+        source_message_id="message-1",
+        source_attachment_id="attachment-1",
         image_sha256="b" * 64,
         supplied_price=None,
-        location="DEMO",
+        location="S1",
         purchase_date="07/21/2026",
     )
     repeated_hash, hash_created = second_repository.create_or_get(
-        discord_message_id="message-2",
-        discord_attachment_id="attachment-2",
+        source_message_id="message-2",
+        source_attachment_id="attachment-2",
         image_sha256="a" * 64,
         supplied_price=None,
-        location="DEMO",
+        location="S1",
         purchase_date="07/21/2026",
     )
 
@@ -430,6 +430,24 @@ def test_confirmation_writes_inventory_to_configured_database_url(tmp_path, monk
     )
 
     with sqlite3.connect(configured) as connection:
-        stored = connection.execute("SELECT inventory_id FROM inventory_units").fetchall()
+        stored = connection.execute(
+            "SELECT inventory_id FROM inventory_units"
+        ).fetchall()
     assert stored == [(confirmed.item.inventory_id,)]
     assert not stray.exists()
+
+
+def test_a_stockx_style_without_its_dash_still_verifies_against_the_label():
+    from services.label_intake import validate_barcode_evidence
+
+    vision = VisionLabelExtraction(
+        brand="Brand", product_name="Brand Trainer C", raw_style_code="ZZ0008 903", normalized_style_code=None,
+        upc_candidates=[], sizes=[VisibleSize(system="US_M", value="8.5")], raw_visible_text="ZZ0008 903 8.5",
+        warnings=[], unreadable_fields=[],
+    )
+    lookup = StockxGtinLookupResult(
+        gtin="0040000000020", product_id="product-model-c", variant_id="variant-8-5", variant_value="8.5",
+        normalized_size="8.5", title="Brand Trainer C Sample", style_id="ZZ0008903",
+    )
+
+    assert validate_barcode_evidence(lookup, vision, locally_decoded=True) == (SCAN_VERIFIED, [])

@@ -3,24 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_HALF_UP
 import re
 from typing import Iterable
 
 import requests
 
-from services.pricing import best_payout, calculate_total_cost, net_sale
 from services.scrape_catalogue import SNAPSHOT_PATH, load_snapshot
+from services.launch.config import STOCKX_NET_RATE
 from services.stockx import (
     get_product_details,
-    get_product_id,
+    get_productId,
     get_product_market_data,
     market_style_codes_match,
     stockx_product_url,
+    to_float,
 )
-from utils.text import to_float
 
 
 MIN_PROFIT_CAD = 30.0
+CATALOGUE_TAX_RATE = Decimal("1.13")
 MONEY_RE = re.compile(r"-?\d[\d,]*(?:\.\d{1,2})?")
 
 
@@ -84,6 +86,16 @@ def parse_catalogue_price(value) -> float | None:
     return price if price >= 0 else None
 
 
+def calculate_discounted_price(listed_price: float, discount_percent: float) -> float:
+    multiplier = Decimal("1") - (Decimal(str(discount_percent)) / Decimal("100"))
+    return float(
+        (Decimal(str(listed_price)) * multiplier * CATALOGUE_TAX_RATE).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP,
+        )
+    )
+
+
 def check_catalogue(
     discount_percent: float,
     *,
@@ -105,7 +117,7 @@ def check_catalogue(
 
     for style_code, entries in sorted(products_by_style.items()):
         try:
-            product_id = get_product_id(style_code)
+            product_id = get_productId(style_code)
             if not product_id:
                 result.unresolved_style_codes.append(style_code)
                 continue
@@ -126,7 +138,7 @@ def check_catalogue(
                 result.unresolved_style_codes.append(style_code)
                 continue
         except requests.RequestException as exc:
-            print(f"Skipping catalogue style {style_code} after StockX request error: {exc}")
+            print(f"Skipping catalogue style after StockX request error ({type(exc).__name__}).")
             result.stockx_error_style_codes.append(style_code)
             continue
 
@@ -204,14 +216,14 @@ def evaluate_catalogue_product(
     stockx_link: str = "",
     minimum_profit: float = MIN_PROFIT_CAD,
 ) -> CatalogueProfitCandidate | None:
-    discounted_price = calculate_total_cost(product.listed_price, discount_percent)
+    discounted_price = calculate_discounted_price(product.listed_price, discount_percent)
     best: CatalogueProfitCandidate | None = None
 
     for size, values in market_data.items():
         avg_sale = to_float((values or {}).get("avg_sales"))
         highest_bid = to_float((values or {}).get("highest_bid"))
-        net_avg_sale = net_sale(avg_sale)
-        net_highest_bid = net_sale(highest_bid)
+        net_avg_sale = calculate_net_payout(avg_sale)
+        net_highest_bid = calculate_net_payout(highest_bid)
         profit_source, projected_payout = best_payout(net_avg_sale, net_highest_bid)
         if projected_payout is None:
             continue
@@ -239,3 +251,24 @@ def evaluate_catalogue_product(
             best = candidate
 
     return best
+
+
+def calculate_net_payout(value) -> float | None:
+    amount = to_float(value)
+    if amount is None:
+        return None
+    return round(amount * STOCKX_NET_RATE, 2)
+
+
+def best_payout(
+    net_avg_sale: float | None,
+    net_highest_bid: float | None,
+) -> tuple[str, float | None]:
+    payouts = [
+        ("avg sale", net_avg_sale),
+        ("highest bid", net_highest_bid),
+    ]
+    payouts = [(source, payout) for source, payout in payouts if payout is not None]
+    if not payouts:
+        return "", None
+    return max(payouts, key=lambda item: item[1])

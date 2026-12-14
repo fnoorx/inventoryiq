@@ -1,9 +1,7 @@
-# The state bucket and region come from an ignored backend.hcl:
-#   terraform init -backend-config=backend.hcl
-# Copy backend.hcl.example to backend.hcl and fill in your values.
 terraform {
   backend "s3" {
     key          = "bootstrap/terraform.tfstate"
+    region       = "ca-central-1"
     encrypt      = true
     use_lockfile = true
   }

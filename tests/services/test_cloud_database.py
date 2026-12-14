@@ -1,6 +1,9 @@
 import json
+
+import pytest
 import shutil
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine
@@ -60,3 +63,44 @@ def test_cloud_dry_run_transfer_and_sqlite_recovery(tmp_path, monkeypatch):
             restored.dispose()
     finally:
         engine.dispose()
+
+
+def test_run_cloud_job_starts_the_task_waits_and_exits_with_its_code(monkeypatch, tmp_path, capsys):
+    from scripts import run_cloud_job
+
+    outputs = tmp_path / "outputs.json"
+    outputs.write_text(json.dumps({key: {"value": value} for key, value in {
+        "ecs_cluster_name": "inventory-iq", "ecs_task_definition_arn": "arn:task:7",
+        "public_subnet_ids": ["s1"], "ecs_security_group_id": "sg1",
+    }.items()}))
+
+    class Ecs:
+        def run_task(self, **request):
+            self.request = request
+            return {"tasks": [{"taskArn": "arn:aws:ecs:task/inventory-iq/abc123"}]}
+
+        def describe_tasks(self, cluster, tasks):
+            return {"tasks": [{"lastStatus": "STOPPED", "containers": [{"exitCode": 0}],
+                               "stoppedReason": "Essential container exited"}]}
+
+    class Logs:
+        exceptions = SimpleNamespace(ResourceNotFoundException=LookupError)
+
+        def get_log_events(self, **request):
+            assert request["logStreamName"] == "ecs/bot/abc123"
+            return {"events": [{"message": "Schema migration completed."}]}
+
+    ecs = Ecs()
+    monkeypatch.setattr(run_cloud_job.boto3, "client", lambda name, region_name: ecs if name == "ecs" else Logs())
+    command = ["python", "-m", "scripts.cloud_database", "migrate"]
+    monkeypatch.setattr(sys, "argv", ["run_cloud_job", "--outputs", str(outputs), *command])
+
+    with pytest.raises(SystemExit) as stopped:
+        run_cloud_job.main()
+
+    assert stopped.value.code == 0
+    assert ecs.request["overrides"] == {"containerOverrides": [{"name": "bot", "command": command}]}
+    assert capsys.readouterr().out.splitlines() == [
+        "Started job: arn:aws:ecs:task/inventory-iq/abc123", "Job status: STOPPED",
+        "Schema migration completed.", "Exit code: 0; reason: Essential container exited",
+    ]

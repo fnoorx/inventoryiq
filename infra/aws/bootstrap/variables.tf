@@ -7,12 +7,13 @@ variable "aws_region" {
 variable "project" {
   description = "Project name used in resource names and tags."
   type        = string
-  default     = "inventoryiq"
+  default     = "inventory-iq"
 }
 
 variable "owner" {
-  description = "Person or team responsible for the deployment (resource tag)."
+  description = "Person responsible for the deployment."
   type        = string
+  default     = "operator"
 }
 
 variable "aws_account_id" {
@@ -21,7 +22,7 @@ variable "aws_account_id" {
 }
 
 variable "state_bucket_prefix" {
-  description = "Prefix for the Terraform state bucket; the account ID is appended."
+  description = "Stable prefix preserving the existing Terraform state bucket name."
   type        = string
   default     = "inventoryiq-terraform-state"
 }

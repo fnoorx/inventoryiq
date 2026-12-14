@@ -1,11 +1,3 @@
-"""Load credentials from the local .env file, or from AWS Secrets Manager when deployed.
-
-``CREDENTIALS_BACKEND=local`` (the default) keeps everything in ``.env``. With
-``CREDENTIALS_BACKEND=aws`` the application secret is loaded into the process
-environment, StockX tokens are read from and written back to their own secret,
-and the RDS password is fetched for each new database connection.
-"""
-
 import json
 import os
 from pathlib import Path
@@ -17,9 +9,12 @@ from dotenv import load_dotenv, set_key
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 APPLICATION_KEYS = {
-    "DISCORD_TOKEN", "STOCKX_API_KEY", "STOCKX_CLIENT_ID", "STOCKX_CLIENT_SECRET",
-    "OPENAI_API_KEY", "SHEET_ID", "GOOGLE_CREDS_PROJECT_ID", "GOOGLE_CREDS_PRIVATE_KEY_ID",
+    "STOCKX_API_KEY", "STOCKX_CLIENT_ID", "STOCKX_CLIENT_SECRET",
+    "OPENAI_API_KEY", "CATALOG_USERNAME", "CATALOG_PASSWORD", "SHEET_ID",
+    "GOOGLE_CREDS_TYPE", "GOOGLE_CREDS_PROJECT_ID", "GOOGLE_CREDS_PRIVATE_KEY_ID",
     "GOOGLE_CREDS_PRIVATE_KEY", "GOOGLE_CREDS_CLIENT_EMAIL", "GOOGLE_CREDS_CLIENT_ID",
+    "GOOGLE_CREDS_AUTH_URI", "GOOGLE_CREDS_TOKEN_URI",
+    "GOOGLE_CREDS_AUTH_PROVIDER_X509_CERT_URL", "GOOGLE_CREDS_CLIENT_X509_CERT_URL",
 }
 
 
@@ -45,7 +40,6 @@ def _client():
 
 
 def _read_secret(secret_id):
-    # Errors never include the AWS response, which could echo secret metadata.
     try:
         response = _client().get_secret_value(SecretId=secret_id)
     except (BotoCoreError, ClientError):
@@ -65,6 +59,9 @@ def load_credentials(env_path=ENV_PATH):
         return
 
     values = _read_secret(_secret_id("APPLICATION_SECRET_ARN"))
+    # Accept the old secret shape without exporting its retired token. Other
+    # unexpected keys still fail validation.
+    values.pop("DISCORD_TOKEN", None)
     if not values.keys() <= APPLICATION_KEYS:
         raise ValueError("Application secret contains unsupported keys; keep runtime settings and tokens separate.")
     os.environ.update(values)
@@ -72,8 +69,6 @@ def load_credentials(env_path=ENV_PATH):
 
 
 def configure_aws_database():
-    """Point DATABASE_URL at RDS over verified TLS; the password is supplied per connection."""
-
     from sqlalchemy.engine import URL
 
     host = _secret_id("DATABASE_HOST")
@@ -112,8 +107,6 @@ def load_stockx_tokens(env_path=ENV_PATH):
 
 
 def save_stockx_tokens(access_token, refresh_token, env_path=ENV_PATH):
-    """Persist rotated tokens so the next process start can still refresh."""
-
     if not isinstance(access_token, str) or not access_token or not isinstance(refresh_token, str) or not refresh_token:
         raise ValueError("StockX access and refresh tokens must be nonempty strings.")
 

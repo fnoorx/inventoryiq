@@ -9,10 +9,27 @@ from sqlalchemy.engine import make_url
 from services.inventory_repository import is_valid_inventory_id
 from services.database import advance_postgresql_sequence, create_engine_for_url
 from services.database_tables import (
+    inventory_audit,
     inventory_id_sequence,
     inventory_units,
     label_scans,
     processed_stockx_orders,
+    phone_intake_batches,
+    repricer_decisions,
+    repricer_runs,
+    repricer_state,
+)
+
+# Copied in this order (foreign keys first) and verified row by row.
+COPIED_TABLES = (
+    inventory_id_sequence,
+    inventory_units,
+    phone_intake_batches,
+    inventory_audit,
+    label_scans,
+    repricer_state,
+    repricer_runs,
+    repricer_decisions,
 )
 
 @dataclass(frozen=True)
@@ -93,14 +110,7 @@ def validate_scan_links(connection: Connection) -> list[str]:
     ]
 
 def require_empty_destination(connection: Connection) -> None:
-    tables = (
-        inventory_id_sequence,
-        inventory_units,
-        label_scans,
-        processed_stockx_orders,
-    )
-
-    for table in tables:
+    for table in (*COPIED_TABLES, processed_stockx_orders):
         existing_row = connection.execute(
             select(table).limit(1)
         ).first()
@@ -110,6 +120,11 @@ def require_empty_destination(connection: Connection) -> None:
                 f"Destination must be empty; {table.name} contains data."
             )
 
+def source_tables(source: Connection) -> list:
+    """The copied tables the source has; an older backup lacks the newest ones."""
+    inspector = inspect(source)
+    return [table for table in COPIED_TABLES if inspector.has_table(table.name)]
+
 def copy_rows(
     source: Connection,
     destination: Connection,
@@ -118,11 +133,7 @@ def copy_rows(
     if processed_orders is None:
         processed_orders = read_processed_orders(source)
 
-    for table in (
-        inventory_id_sequence,
-        inventory_units,
-        label_scans,
-    ):
+    for table in source_tables(source):
         rows = [
             dict(row)
             for row in source.execute(select(table)).mappings()
@@ -145,17 +156,15 @@ def verify_copied_records(
     destination: Connection,
     processed_orders: set[str],
 ) -> None:
-    for table in (
-        inventory_id_sequence,
-        inventory_units,
-        label_scans,
-    ):
+    present = set(source_tables(source))
+    for table in COPIED_TABLES:
         statement = select(table).order_by(*table.primary_key.columns)
 
+        # A table the source doesn't have yet (an older backup) copies as empty.
         source_rows = [
             dict(row)
             for row in source.execute(statement).mappings()
-        ]
+        ] if table in present else []
         destination_rows = [
             dict(row)
             for row in destination.execute(statement).mappings()

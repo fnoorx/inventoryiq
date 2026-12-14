@@ -1,0 +1,26 @@
+{% from "_icons.html" import icon %}
+<header class="topbar app-brand-bar">
+  <a class="brand" href="/" aria-label="InventoryIQ home"><span class="brand-mark">IQ</span><span class="brand-word">InventoryIQ</span></a>
+</header>
+<div class="app-navigation">
+<script type="module" src="{{ asset_url('product-picker.mjs') }}"></script>
+<nav class="primary-tabs" aria-label="Main navigation">
+  {% for section, path, label in (
+    ('scan', '/', 'Scan a box'), ('inventory', '/stock', 'Inventory'), ('research', '/research', 'Research'),
+    ('operations', '/operations', 'Operations'), ('activity', '/activity', 'Activity'), ('settings', '/settings', 'Settings')
+  ) %}
+  <a href="{{ path }}"{% if current_section == section %} aria-current="page"{% endif %}>{{ icon(section) }}<span>{{ label }}</span></a>
+  {% endfor %}
+</nav>
+{% if current_section in ('inventory', 'operations') %}
+{% set inventory_section = current_section == 'inventory' %}
+<nav class="section-tabs{% if inventory_section %} inventory-navigation{% endif %}" aria-label="{{ 'Inventory' if inventory_section else 'Operations' }} navigation">
+  {% for path, label in (inventory_links if inventory_section else operations_links) %}
+  <a href="{{ path }}"{% if request.path == path %} aria-current="page"{% elif path == '/stock' and request.path.startswith('/stock/') %} aria-current="location"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+{% if request.args.get('from') == 'attention' %}
+<a class="attention-return" href="/activity?view=attention">← <span>Back to Needs attention</span></a>
+{% endif %}
+</div>

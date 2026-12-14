@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Research</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('research.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main>
+
+    <div class="intro"><h1>Research</h1></div>
+
+    <section class="card" aria-labelledby="market-title">
+      <h2 id="market-title">StockX market</h2>
+      <form id="market-search" class="purchase-form">
+        <label>Style code or ID<input name="identifier" type="text" maxlength="200" autocomplete="off" placeholder="ZZ0003-903" required></label>
+        <label>Size (optional)<input name="size" type="text" maxlength="80" autocomplete="off" placeholder="9W"></label>
+        <button class="primary button-with-icon" type="submit">{{ icon("search") }}<span>Search</span></button>
+      </form>
+      <p id="market-status" class="status" role="status" aria-live="polite"></p>
+      <div id="market-result"></div>
+    </section>
+    <section class="card" aria-labelledby="source-title">
+      <h2 id="source-title">Store scans</h2>
+      <div class="source-panels">
+        <div class="source-panel">
+          <h3>The FEED</h3>
+          <button class="secondary button-with-icon" type="button" data-source="the_feed">{{ icon("history") }}<span>Latest results</span></button>
+          <div id="feed-scan-box" hidden>
+            <button id="feed-scan-run" class="primary button-with-icon" type="button">{{ icon("play") }}<span>Run scan</span></button>
+            <button id="feed-scan-retry" class="primary" type="button" hidden>Retry scan</button>
+            <p id="feed-scan-status" class="status" role="status" aria-live="polite"></p>
+            <p id="feed-scan-last" class="small-note"></p>
+          </div>
+        </div>
+        <div class="source-panel">
+          <h3>LAUNCH</h3>
+          <button class="secondary button-with-icon" type="button" data-latest-source="launch">{{ icon("history") }}<span>Latest results</span></button>
+          <button class="secondary button-with-icon" type="button" data-source="launch">{{ icon("play") }}<span>Run scan</span></button>
+        </div>
+        <div class="source-panel">
+          <h3>Web Store</h3>
+          <button class="secondary button-with-icon" type="button" data-latest-source="brand_catalogue">{{ icon("history") }}<span>Latest results</span></button>
+          <button class="secondary button-with-icon" type="button" data-source="brand_catalogue">{{ icon("play") }}<span>Run scan</span></button>
+          <label class="source-filter">Category<select id="brand-category"><option value="">All</option><option value="footwear">Footwear</option><option value="apparel">Apparel</option></select></label>
+        </div>
+      </div>
+      <form id="launch-budget" class="purchase-form" hidden>
+        <label>Budget (optional)<input name="budget_cad" type="text" inputmode="decimal" maxlength="9" autocomplete="off" placeholder="500.00"></label>
+        <p class="small-note">Blank ranks by ROI; a budget picks the most profit (one size per product).</p>
+        <button class="secondary" type="submit">Rank</button>
+      </form>
+      <p id="source-status" class="status" role="status" aria-live="polite"></p>
+      <div id="source-result"></div>
+    </section>
+    <section id="catalogue-check-card" class="card" aria-labelledby="catalogue-check-title" hidden>
+      <h2 id="catalogue-check-title">Check FEED</h2>
+      <p class="small-note">Runs on the home PC. Estimates use 8% + 3% fees, before purchase tax and other deductions.</p>
+      <form id="catalogue-check" class="purchase-form">
+        <label>Discount %<input name="discount_percent" type="text" inputmode="decimal" maxlength="8" value="0" autocomplete="off" required></label>
+        <button class="secondary" type="submit">Check</button>
+      </form>
+      <p id="catalogue-check-status" class="status" role="status" aria-live="polite"></p>
+      <div id="catalogue-check-result"></div>
+      <button id="catalogue-check-previous" class="secondary" type="button" hidden>Previous</button>
+      <button id="catalogue-check-more" class="secondary" type="button" hidden>Load more</button>
+      <a href="/activity">Activity</a>
+    </section>
+    <section class="card" aria-labelledby="saved-source-title">
+      <h2 id="saved-source-title">Past scans</h2>
+      <div class="source-actions">
+        <button id="history-launch" class="secondary" type="button">LAUNCH</button>
+        <button id="history-brand" class="secondary" type="button">Web Store</button>
+      </div>
+      <p id="history-status" class="status" role="status" aria-live="polite"></p>
+      <ol id="history-list" class="history"></ol>
+      <button id="history-more" class="secondary" type="button" hidden>Load more</button>
+    </section>
+  </main>
+  <dialog id="feed-market-dialog" class="action-dialog feed-market-dialog" aria-labelledby="feed-market-title">
+    <header class="feed-market-header">
+      <h2 id="feed-market-title"></h2>
+      <button type="button" class="secondary feed-market-close" autofocus>Close</button>
+    </header>
+    <div class="feed-market-controls">
+      <label class="source-filter" hidden>Style code<select id="feed-market-style"></select></label>
+      <label class="source-filter" hidden>Size<select id="feed-market-size"></select></label>
+    </div>
+    <p class="status" role="status" aria-live="polite"></p>
+    <a class="secondary feed-stockx-link" aria-label="Open StockX" rel="noopener noreferrer" hidden>
+      <img class="feed-brand-logo feed-brand-stockx" src="{{ asset_url('market.svg') }}" alt="">
+      <span>Open in app</span>
+    </a>
+    <div class="feed-market-result"></div>
+  </dialog>
+</body>
+</html>

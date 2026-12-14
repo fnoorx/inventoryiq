@@ -2,7 +2,6 @@ import requests
 from unittest.mock import Mock
 
 from services import catalogue_profitability as profitability
-from services.pricing import calculate_total_cost
 
 
 def product(style_code="TEST-001", price="$100.00", link="https://example.com/test"):
@@ -31,15 +30,15 @@ def test_parse_catalogue_price_and_discount_calculation():
     assert profitability.parse_catalogue_price("CAD $1,234.50") == 1234.5
     assert profitability.parse_catalogue_price(120) == 120.0
     assert profitability.parse_catalogue_price("not priced") is None
-    assert calculate_total_cost(100, 0) == 113.0
-    assert calculate_total_cost(100, 30) == 79.1
+    assert profitability.calculate_discounted_price(100, 0) == 113.0
+    assert profitability.calculate_discounted_price(100, 30) == 79.1
 
 
 def test_check_catalogue_uses_each_unique_style_once_and_returns_best_size(monkeypatch):
     calls = []
     monkeypatch.setattr(
         profitability,
-        "get_product_id",
+        "get_productId",
         lambda style_code: calls.append(style_code) or f"product-{style_code}",
     )
     monkeypatch.setattr(
@@ -47,7 +46,7 @@ def test_check_catalogue_uses_each_unique_style_once_and_returns_best_size(monke
         "get_product_details",
         lambda product_id: {
             "styleId": product_id.removeprefix("product-"),
-            "urlKey": "demo-test-shoe",
+            "urlKey": "brand-test-shoe",
         },
     )
     monkeypatch.setattr(profitability, "get_product_market_data", lambda _product_id: market_data())
@@ -66,11 +65,11 @@ def test_check_catalogue_uses_each_unique_style_once_and_returns_best_size(monke
     assert candidate.net_avg_sale == 142.4
     assert candidate.estimated_profit == 63.3
     assert candidate.profit_source == "avg sale"
-    assert candidate.stockx_link == "https://stockx.com/demo-test-shoe"
+    assert candidate.stockx_link == "https://stockx.com/brand-test-shoe"
 
 
 def test_check_catalogue_requires_profit_strictly_over_thirty(monkeypatch):
-    monkeypatch.setattr(profitability, "get_product_id", lambda _style_code: "product-1")
+    monkeypatch.setattr(profitability, "get_productId", lambda _style_code: "product-1")
     monkeypatch.setattr(
         profitability,
         "get_product_details",
@@ -89,7 +88,7 @@ def test_check_catalogue_requires_profit_strictly_over_thirty(monkeypatch):
 
 
 def test_check_catalogue_skips_unpriced_and_tracks_unresolved_styles(monkeypatch):
-    monkeypatch.setattr(profitability, "get_product_id", lambda _style_code: None)
+    monkeypatch.setattr(profitability, "get_productId", lambda _style_code: None)
 
     result = profitability.check_catalogue(
         10,
@@ -107,7 +106,7 @@ def test_check_catalogue_skips_only_styles_with_persistent_stockx_errors(monkeyp
             raise requests.ReadTimeout("StockX timed out")
         return "product-good"
 
-    monkeypatch.setattr(profitability, "get_product_id", product_id)
+    monkeypatch.setattr(profitability, "get_productId", product_id)
     monkeypatch.setattr(
         profitability,
         "get_product_details",
@@ -124,8 +123,25 @@ def test_check_catalogue_skips_only_styles_with_persistent_stockx_errors(monkeyp
     assert [candidate.style_code for candidate in result.candidates] == ["GOOD-001"]
 
 
+def test_request_errors_do_not_print_provider_text_or_credentials(monkeypatch, capsys):
+    secret = "https://stockx.example/items?access_token=private-token"
+
+    def fail(_style_code):
+        raise requests.ReadTimeout(secret)
+
+    monkeypatch.setattr(profitability, "get_productId", fail)
+
+    result = profitability.check_catalogue(0, products=[product("TIMEOUT-001")])
+    output = capsys.readouterr()
+
+    assert result.stockx_error_style_codes == ["TIMEOUT-001"]
+    assert "ReadTimeout" in output.out
+    assert secret not in output.out + output.err
+    assert "private-token" not in output.out + output.err
+
+
 def test_check_catalogue_rejects_product_detail_style_mismatch(monkeypatch):
-    monkeypatch.setattr(profitability, "get_product_id", lambda _style_code: "nearest-product")
+    monkeypatch.setattr(profitability, "get_productId", lambda _style_code: "nearest-product")
     monkeypatch.setattr(
         profitability,
         "get_product_details",

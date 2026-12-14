@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Inventory unit</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('inventory-detail.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('inventory-edit.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('inventory-lifecycle.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main id="inventory-detail">
+
+    <div class="intro"><h1 id="unit-title">Inventory unit</h1><p id="unit-context"></p></div>
+    {% if '/direct-sales' in (inventory_links | map(attribute=0) | list) %}
+    <p><a id="unit-sale-action" class="secondary" hidden>Record sale</a></p>
+    {% endif %}
+    <button id="edit-start" class="secondary action-icon" type="button" aria-label="Edit pair" title="Edit pair" hidden>✎</button>
+    <section id="inventory-edit" class="card edit-card" aria-label="Edit unit" hidden>
+      <p id="edit-status" class="status" role="status" aria-live="polite"></p>
+      <div id="edit-warnings" class="edit-warnings" role="status"></div>
+      <form id="edit-form" class="purchase-form" hidden>
+        <div id="edit-question-picker" data-question>
+          <h3 class="question-title">What needs correcting?</h3>
+          <div id="edit-question-options" class="question-options"></div>
+        </div>
+        <div id="edit-fields" class="edit-fields"></div>
+        <div id="edit-question-summary" data-question><h3 class="question-title">Review your answers</h3><dl class="question-summary"></dl></div>
+        <div class="button-row"><button class="primary" type="submit">Review changes</button><button id="edit-cancel" class="secondary" type="button">Cancel</button></div>
+      </form>
+      <section id="edit-review" class="edit-review" aria-label="Review changes" hidden>
+        <h3>Changes</h3><div id="edit-differences"></div>
+        <p id="edit-profit"></p>
+        <div id="edit-unsafe" class="edit-warnings" role="alert" hidden>
+          <p id="edit-unsafe-reason"></p>
+          <label class="check-label"><input id="edit-unsafe-ack" type="checkbox"> Save anyway (listing unchanged, flagged for review)</label>
+        </div>
+        <div class="button-row"><button id="edit-confirm" class="primary" type="button">Save</button><button id="edit-review-cancel" class="secondary" type="button">Back</button></div>
+      </section>
+      <section id="edit-recovery" class="edit-recovery" hidden>
+        <p>Last save didn't confirm.</p>
+        <button id="edit-check" class="secondary" type="button">Check if it saved</button>
+        <button id="edit-fresh-review" class="secondary" type="button" hidden>Review again</button>
+      </section>
+      <section id="edit-undo" class="edit-undo" hidden>
+        <button id="undo-start" class="secondary" type="button">Undo last edit</button>
+        <button id="undo-check" class="secondary" type="button" hidden>Check if undo saved</button>
+        <section id="undo-review" class="edit-review" aria-label="Review undo" hidden>
+          <div id="undo-differences"></div>
+          <div class="button-row"><button id="undo-confirm" class="primary" type="button">Confirm undo</button><button id="undo-cancel" class="secondary" type="button">Back</button></div>
+        </section>
+      </section>
+    </section>
+
+    <dialog id="quick-edit-dialog" class="quick-edit-dialog" aria-labelledby="quick-edit-title">
+      <div class="quick-edit-header">
+        <div><h2 id="quick-edit-title">Edit pair</h2><p id="quick-edit-product"></p></div>
+        <button id="quick-edit-close" class="utility-icon" type="button" aria-label="Close editor" title="Close editor">{{ icon("close") }}</button>
+      </div>
+    </dialog>
+    <section class="card" aria-labelledby="unit-heading">
+      <div class="section-heading"><h2 id="unit-heading">Details</h2><button id="unit-refresh" class="utility-icon" type="button" aria-label="Refresh pair details" title="Refresh pair details">{{ icon("refresh") }}</button></div>
+      <p id="unit-status" class="status" role="status" aria-live="polite"></p>
+      <div id="unit-content" hidden></div>
+    </section>
+    <section id="inventory-lifecycle" class="lifecycle-card" aria-label="Delete or restore" hidden>
+      <p id="lifecycle-status" class="status" role="status" aria-live="polite"></p>
+      <p id="lifecycle-warning" class="lifecycle-warning" hidden></p>
+      <button id="lifecycle-action" class="secondary action-icon" type="button" hidden></button>
+      <button id="lifecycle-recheck" class="secondary" type="button" hidden>Recheck listing</button>
+      <button id="lifecycle-retry" class="secondary" type="button" hidden>Retry Sheet update</button>
+      <dialog id="lifecycle-review" class="edit-review action-dialog" aria-labelledby="lifecycle-review-title" hidden>
+        <h2 id="lifecycle-review-title">Confirm inventory change</h2>
+        <div id="lifecycle-summary"></div>
+        <div class="button-row"><button id="lifecycle-confirm" class="primary" type="button">Confirm</button><button id="lifecycle-cancel" class="secondary" type="button">Back</button></div>
+      </dialog>
+      <section id="lifecycle-recovery" class="edit-recovery" hidden>
+        <p>Last request didn't confirm.</p>
+        <button id="lifecycle-check" class="secondary" type="button">Check if it saved</button>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

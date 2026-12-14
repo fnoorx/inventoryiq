@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <title>InventoryIQ · Reconcile preview</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('reconcile.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('reconcile-apply.mjs') }}"></script>
+</head>
+<body>
+  {% include "_navigation.html" %}
+  <main>
+    <div class="intro"><h1>Sheet differences</h1><p>Test copy only.</p></div>
+    <section class="card" aria-labelledby="preview-title">
+      <div class="section-heading"><h2 id="preview-title">Compare</h2><button id="reconcile-refresh" class="secondary" type="button">Compare</button></div>
+      <p id="reconcile-status" class="status" role="status" aria-live="polite"></p>
+      <p class="small-note">Read-only. Nothing changes.</p>
+    </section>
+    <section class="card" aria-labelledby="issues-title"><h2 id="issues-title">Needs review</h2><ul id="reconcile-issues" class="history"></ul></section>
+    <section class="card" aria-labelledby="changes-title"><h2 id="changes-title">Differences</h2><p class="small-note">App → Sheet value. Up to 200 shown.</p><ol id="reconcile-changes" class="history activity-list"></ol></section>
+    <section class="card" aria-labelledby="apply-title">
+      <h2 id="apply-title">Apply</h2>
+      <p class="small-note">Any unclear item blocks the whole apply.</p>
+      <button id="apply-review" type="button" class="secondary">Review</button>
+      <p id="apply-status" class="status" role="status" aria-live="polite"></p>
+      <ol id="apply-changes" class="history activity-list"></ol>
+      <button id="apply-confirm" type="button" disabled>Apply</button>
+      <p><label for="apply-request">Request ID</label> <input id="apply-request" type="text" autocomplete="off" placeholder="Request ID"></p>
+      <button id="apply-recover" class="secondary" type="button">Check</button>
+    </section>
+  </main>
+</body>
+</html>

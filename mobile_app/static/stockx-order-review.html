@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Match StockX order · InventoryIQ</title>
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('stockx-order-review.mjs') }}"></script>
+</head>
+<body>
+  {% include "_navigation.html" %}
+  <main class="inventory-page" id="stockx-order" data-order="{{ order_number }}" data-csrf="{{ csrf_token }}">
+    <div class="intro"><h1>Match StockX order</h1></div>
+    <section class="card" aria-labelledby="order-product">
+      <h2 id="order-product">{{ order_number }}</h2>
+      <p id="order-facts"></p>
+      <p id="order-status" class="status" role="status" aria-live="polite"></p>
+      <div id="order-choices" hidden>
+        <div id="order-pairs" class="button-row" aria-label="Matching inventory pairs"></div>
+        {% if can_add %}<a id="order-add" class="secondary" href="/inventory?stockx_order={{ order_number }}">Add a missing pair</a>{% endif %}
+      </div>
+      <div id="order-confirmation" hidden>
+        <h3>Review the sale</h3>
+        <p id="order-selected"></p>
+        <p id="order-payout"></p>
+        <div class="button-row">
+          <button id="order-back" class="secondary" type="button">Back</button>
+          <button id="order-confirm" class="primary" type="button">Record StockX sale</button>
+        </div>
+      </div>
+      <button id="order-refresh" class="secondary" type="button" hidden>Check saved order</button>
+      <a id="order-saved-pair" class="secondary" href="/stock" hidden>Open saved pair</a>
+    </section>
+    <p><a class="secondary" href="/activity?view=attention">Back to Needs attention</a></p>
+  </main>
+</body>
+</html>

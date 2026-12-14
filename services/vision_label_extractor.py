@@ -49,8 +49,8 @@ scalar field and list it in unreadable_fields. Preserve raw text for audit.
 For sizes, return one entry per printed system and keep US women's (US_W), US
 men's (US_M), US youth (US_Y), UK, EU, CM, and BR distinct. A women's US 9 and
 men's US 7.5 are two separate entries, not a single chosen number. UPC candidates
-must contain only digits you can actually read. For footwear style codes, preserve
-raw_style_code and normalize spacing such as "QX1002 300" to "QX1002-300".
+must contain only digits you can actually read. For Brand style codes, preserve
+raw_style_code and normalize spacing such as "ZZ0003 903" to "ZZ0003-903".
 Do not claim confidence. Put ambiguity, glare, cropping, and disagreements among
 the supplied image variants in warnings.
 """.strip()
@@ -63,12 +63,6 @@ def extract_visible_label(
     client=None,
     model: str | None = None,
 ) -> VisionLabelExtraction:
-    """Ask the vision model for structured label text, validated by Pydantic.
-
-    Up to three preprocessing variants are sent as alternate views. The prompt
-    forbids guessing, so unreadable fields come back null rather than invented.
-    """
-
     if not variants:
         raise VisionExtractionError("No image variants were available for vision extraction.")
 
@@ -162,7 +156,7 @@ def image_data_url(variant: ImageVariant) -> str:
     return f"data:{variant.mime_type};base64,{encoded}"
 
 
-def normalize_style_code(value: object) -> str | None:
+def normalize_brand_style_code(value: object) -> str | None:
     text = str(value or "").strip().upper()
     if not text:
         return None
@@ -173,8 +167,9 @@ def normalize_style_code(value: object) -> str | None:
     )
     if match:
         return f"{match.group(1)}-{match.group(2)}"
+    # An undashed code such as ZZ0003903: a 5-7 character prefix with a letter, then 3 digits.
     match = re.fullmatch(
-        r"((?=[A-Z0-9]{5,7}$)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,7})(\d{3})",
+        r"(?=[A-Z0-9]*[A-Z])([A-Z0-9]{5,7})(\d{3})",
         re.sub(r"[^A-Z0-9]", "", compact),
     )
     if match:

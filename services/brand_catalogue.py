@@ -1,4 +1,4 @@
-"""Scrape a public brand catalogue site and enrich it with StockX data."""
+"""Scrape the public Web Store catalogue and enrich it with StockX data."""
 
 from __future__ import annotations
 
@@ -13,24 +13,33 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 
 from services.catalogue_profitability import check_catalogue
-from services.pricing import purchase_discount_percent
-from services.product_classification import classify_product_category
-
-DISCOUNT_PERCENT = float(purchase_discount_percent())
-MINIMUM_PROFIT = 30
 
 
-BRAND_CATALOGUE_URL = "https://brand.example.test/ca/w"
-# The public catalogue is currently roughly 2,500 products and loads in
-# batches. Give the browser enough time to reach the end of the infinite grid.
+BRAND_CATALOGUE_URL = "https://www.store.example.test/catalog"
+# Allow the browser to load successive pages of the product grid.
 BRAND_CATALOGUE_TIMEOUT_SECONDS = 900
 BRAND_SCROLL_PAUSE_SECONDS = 0.8
 BRAND_MAX_STABLE_SCROLLS = 5
 BRAND_PRODUCT_CARD_SELECTOR = 'main [data-testid="product-card"]'
 
-# The retailer's product URL ends in a colour/style code, for example ``QX2005-673``.
+# Brand's product URL ends in a colour/style code, for example ``ZZ0027-991``.
 STYLE_CODE_RE = re.compile(r"/([A-Za-z0-9]+-[A-Za-z0-9]{3})(?:[/?#]|$)", re.I)
 PRICE_RE = re.compile(r"(?:CAD\s*)?\$\s*([\d,]+(?:\.\d{1,2})?)", re.I)
+
+FOOTWEAR_RE = re.compile(
+    r"\b(shoes?|cleats?|slides?|spikes?|sandals?|boots?|slippers?|"
+    r"sneakers?|trainers?|skate shoes?|football boots?)\b",
+    re.IGNORECASE,
+)
+APPAREL_RE = re.compile(
+    r"\b(bottoms?|bralettes?|bras?|crew|dresses?|fleece|hoodies?|jackets?|"
+    r"jerseys?|joggers?|jumpsuits?|leggings?|mid layer|pants?|parkas?|"
+    r"polos?|puffers?|shirts?|shorts?|singlets?|skirts?|socks?|sweaters?|"
+    r"sweatpants?|sweatshirts?|tanks?|tees?|thermal|tights?|tops?|"
+    r"tracksuits?|vests?)\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True)
 class BrandCatalogueScan:
@@ -52,8 +61,19 @@ def normalize_category(category: str | None) -> str | None:
     return value
 
 
+def classify_product_category(product_name: str | None) -> str:
+    """Classify a Brand card using its product name and type/subtitle."""
+
+    name = str(product_name or "")
+    if FOOTWEAR_RE.search(name):
+        return "footwear"
+    if APPAREL_RE.search(name):
+        return "apparel"
+    return "other"
+
+
 def extract_style_codes(hrefs: list[str]) -> list[str]:
-    """Extract unique brand style codes from all colourway links on a card."""
+    """Extract unique Brand style codes from all colourway links on a card."""
 
     codes: list[str] = []
     seen: set[str] = set()
@@ -84,25 +104,25 @@ def _card_texts(card) -> tuple[str, str]:
     titles = card.find_elements(By.CSS_SELECTOR, ".product-card__title")
     subtitles = card.find_elements(By.CSS_SELECTOR, ".product-card__subtitle")
     if titles:
-        name = (titles[0].text or "").strip() or "Unknown brand product"
+        name = (titles[0].text or "").strip() or "Unknown Brand product"
         subtitle = (subtitles[0].text or "").strip() if subtitles else ""
         return name, subtitle
 
-    links = card.find_elements(By.CSS_SELECTOR, 'a[href*="/ca/t/"]')
+    links = card.find_elements(By.CSS_SELECTOR, 'a[href*="/products/"]')
     texts = []
     for link in links:
         value = (link.text or "").strip()
         if value and value not in texts:
             texts.append(value)
-    name = texts[0] if texts else "Unknown brand product"
+    name = texts[0] if texts else "Unknown Brand product"
     subtitle = texts[1] if len(texts) > 1 else ""
     return name, subtitle
 
 
 def parse_product_card(card) -> dict | None:
-    """Convert a rendered brand product figure into a catalogue row."""
+    """Convert a rendered Brand product figure into a catalogue row."""
 
-    links = card.find_elements(By.CSS_SELECTOR, 'a[href*="/ca/t/"]')
+    links = card.find_elements(By.CSS_SELECTOR, 'a[href*="/products/"]')
     hrefs = [link.get_attribute("href") or "" for link in links]
     style_codes = extract_style_codes(hrefs)
     if not style_codes:
@@ -135,7 +155,7 @@ def parse_product_card(card) -> dict | None:
 
 
 def _dismiss_cookie_prompt(driver) -> None:
-    """Dismiss the brand's optional cookie prompt if it is shown."""
+    """Dismiss Brand's optional cookie prompt if it is shown."""
 
     buttons = driver.find_elements(By.XPATH, "//button[normalize-space()='Decline All']")
     if buttons:
@@ -155,7 +175,7 @@ def _catalogue_total(driver) -> int | None:
 
 
 def _visible_product_cards(driver) -> list:
-    """Return current product cards, with a fallback for older brand markup."""
+    """Return current product cards, with a fallback for older Brand markup."""
 
     cards = driver.find_elements(By.CSS_SELECTOR, BRAND_PRODUCT_CARD_SELECTOR)
     if cards:
@@ -164,9 +184,9 @@ def _visible_product_cards(driver) -> list:
 
 
 def _load_all_products(driver, timeout: int = BRAND_CATALOGUE_TIMEOUT_SECONDS) -> list[dict]:
-    """Accumulate products while scrolling the brand's virtualized infinite grid.
+    """Accumulate products while scrolling Brand's virtualized infinite grid.
 
-    brand may remove earlier cards from the DOM as later batches render. Keeping
+    Brand may remove earlier cards from the DOM as later batches render. Keeping
     only the final set of elements can therefore reduce a full scan to the last
     few cards. Parse and retain every unique card while it is visible.
     """
@@ -217,11 +237,11 @@ def _load_all_products(driver, timeout: int = BRAND_CATALOGUE_TIMEOUT_SECONDS) -
         )
         time.sleep(BRAND_SCROLL_PAUSE_SECONDS)
 
-    raise TimeoutError("The brand catalogue did not finish loading before the scan timeout.")
+    raise TimeoutError("Web Store catalogue did not finish loading before the scan timeout.")
 
 
 def create_driver() -> webdriver.Chrome:
-    """Create a headless Chrome instance suitable for a background Discord job."""
+    """Create a headless Chrome instance suitable for a background legacy job."""
 
     options = Options()
     options.add_argument("--headless=new")
@@ -236,7 +256,7 @@ def fetch_brand_catalogue_products(
     *,
     driver_factory: Callable[[], object] = create_driver,
 ) -> list[dict]:
-    """Scrape every loaded brand catalogue product card for the requested category."""
+    """Scrape every loaded Web Store product card for the requested category."""
 
     normalized_category = normalize_category(category)
     driver = driver_factory()
@@ -260,14 +280,14 @@ def fetch_brand_catalogue_products(
 
 
 def scan_brand_catalogue(category: str | None = None) -> BrandCatalogueScan:
-    """Discover brand catalogue products, then check their styles against StockX."""
+    """Discover Web Store products, then check their styles against StockX."""
 
     normalized_category = normalize_category(category)
     products = fetch_brand_catalogue_products(normalized_category)
     result = check_catalogue(
-        DISCOUNT_PERCENT,
+        40,
         products=products,
-        minimum_profit=MINIMUM_PROFIT,
+        minimum_profit=40,
     )
     return BrandCatalogueScan(
         category=normalized_category,

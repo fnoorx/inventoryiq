@@ -7,7 +7,6 @@ from sqlalchemy.exc import IntegrityError
 
 from services.database_tables import inventory_id_sequence, inventory_units
 from services.inventory_repository import InventoryRepository, InventoryUnitInput
-from services import label_scan_repository
 from services.label_scan_repository import LabelScanRepository
 from services.processed_order_repository import ProcessedOrderRepository
 
@@ -25,7 +24,7 @@ def test_sqlite_failed_inventory_insert_rolls_back_related_rows(tmp_path):
     )
 
     with pytest.raises(IntegrityError):
-        repository.create_unit(invalid_values, discord_message_id="failure")
+        repository.create_unit(invalid_values, source_message_id="failure")
 
     with repository.engine.connect() as connection:
         allocation_count = connection.execute(
@@ -37,7 +36,7 @@ def test_sqlite_failed_inventory_insert_rolls_back_related_rows(tmp_path):
 
     following, _ = repository.create_unit(
         InventoryUnitInput(
-            location="DEMO",
+            location="S1",
             purchase_date="2026-09-06",
             item_type="Footwear",
             style_code="TEST-001",
@@ -45,7 +44,7 @@ def test_sqlite_failed_inventory_insert_rolls_back_related_rows(tmp_path):
             size="10",
             price_paid=100,
         ),
-        discord_message_id="success",
+        source_message_id="success",
     )
 
     assert allocation_count == 0
@@ -66,7 +65,7 @@ def _run_concurrently(count, action):
 
 def _unit_values():
     return InventoryUnitInput(
-        location="DEMO",
+        location="S1",
         purchase_date="2026-09-30",
         item_type="Footwear",
         style_code="TEST-001",
@@ -115,11 +114,11 @@ def test_concurrent_label_scans_return_one_draft(tmp_path):
     results = _run_concurrently(
         4,
         lambda i: repositories[i].create_or_get(
-            discord_message_id="message-1",
-            discord_attachment_id=f"attachment-{i}",
+            source_message_id="message-1",
+            source_attachment_id=f"attachment-{i}",
             image_sha256="a" * 64,
             supplied_price=None,
-            location="DEMO",
+            location="S1",
             purchase_date="2026-09-30",
         ),
     )
@@ -131,22 +130,22 @@ def test_concurrent_label_scans_return_one_draft(tmp_path):
 def test_label_scan_insert_conflict_returns_existing_draft(tmp_path, monkeypatch):
     repository = LabelScanRepository(tmp_path / "inventory.db")
     arguments = dict(
-        discord_message_id="message-1",
-        discord_attachment_id="attachment-1",
+        source_message_id="message-1",
+        source_attachment_id="attachment-1",
         image_sha256="b" * 64,
         supplied_price=None,
-        location="DEMO",
+        location="S1",
         purchase_date="2026-09-30",
     )
     original, _ = repository.create_or_get(**arguments)
-    find_duplicate = label_scan_repository._find_duplicate
+    find_duplicate = LabelScanRepository._find_duplicate
     lookups = iter([None])
 
     # Simulate another writer inserting between the duplicate check and insert.
     monkeypatch.setattr(
-        label_scan_repository,
+        LabelScanRepository,
         "_find_duplicate",
-        lambda *args: next(lookups, None) or find_duplicate(*args),
+        staticmethod(lambda *args: next(lookups, None) or find_duplicate(*args)),
     )
 
     scan, created = repository.create_or_get(**arguments)

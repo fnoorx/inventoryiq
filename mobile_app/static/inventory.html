@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Inventory intake</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('inventory.mjs') }}"></script>
+  <script type="module" src="{{ asset_url('receipt.mjs') }}"></script>
+</head>
+<body>
+  {% from "_icons.html" import icon %}
+  {% include "_navigation.html" %}
+  <main>
+
+    <div class="intro"><h1>Add a purchase</h1><p id="intake-intro"></p></div>
+    <div class="page-links"><a href="#saved-inventory">Saved purchases</a></div>
+
+    {% if batch_intake_enabled %}
+    <div id="resume-style-purchase" class="page-links" hidden>
+      <a href="/batch?style_purchase=1">Resume style-code purchase</a>
+      <button id="discard-style-purchase" class="text-button" type="button" hidden>Discard draft</button>
+    </div>
+    {% endif %}
+    <details id="style-intake" class="card receipt-intake" hidden>
+      <summary>Use style code</summary>
+      <form id="style-lookup-form" class="purchase-form">
+        <label>Style code<input name="identifier" type="text" maxlength="200" autocapitalize="characters" autocomplete="off" required></label>
+        <div class="button-row">
+          <button class="secondary" type="submit">Find product</button>
+          <button id="use-style-manually" class="text-button" type="button">Enter details manually</button>
+        </div>
+        <p id="style-lookup-status" class="status" role="status"></p>
+        <div id="style-match" class="candidate-panel" hidden>
+          <p id="style-match-name"></p>
+          <label id="style-match-item-type" hidden>Item type<select>
+            <option value="">Choose…</option><option>Footwear</option><option>Apparel</option><option>Accessory</option>
+          </select></label>
+          <button id="use-style-match" class="primary" type="button">Use this product</button>
+        </div>
+      </form>
+    </details>
+
+    <details class="card receipt-intake">
+      <summary>Use a receipt photo</summary>
+      <p class="small-note">Suggests details from a receipt photo. The photo isn't saved.</p>
+      <form id="receipt-form" class="purchase-form" hidden>
+        <label>Receipt photo (up to 4 MB)<input id="receipt-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required></label>
+        <button id="receipt-submit" class="secondary" type="submit">Read receipt</button>
+      </form>
+      <p id="receipt-status" class="status" role="status" aria-live="polite"></p>
+      <section id="receipt-result" class="candidate-panel" aria-label="Receipt proposal" hidden>
+        <h3>Check against the receipt</h3>
+        <div id="receipt-summary"></div>
+        <p class="small-note">Check the receipt and enter each pair's final cost, including its share of any shipping or discounts.</p>
+      </section>
+    </details>
+    <section class="card purchase-questions" aria-label="Purchase questions">
+      <div id="scanned-pair" class="purchase-product" hidden>
+        <img id="scanned-pair-image" alt="" referrerpolicy="no-referrer" hidden>
+        <div><p id="scanned-pair-name"></p><small id="scanned-pair-detail"></small></div>
+        <button id="scan-edit-match" class="secondary action-icon" type="button" aria-label="Edit scanned product">✎</button>
+      </div>
+      <form id="purchase-form" class="purchase-form">
+        <label data-question data-identity><span class="question-title">What's the product name?</span><input name="product_name" type="text" maxlength="240" enterkeyhint="next" required></label>
+        <label data-question data-identity><span class="question-title">What's the style code?</span><input name="style_code" type="text" maxlength="240" autocapitalize="characters" enterkeyhint="next" required></label>
+        <label data-question data-identity><span class="question-title">What type of item is it?</span><select name="item_type" data-choices><option>Footwear</option><option>Apparel</option><option>Accessory</option></select></label>
+        <label data-question data-identity><span class="question-title">What's the size on the box?</span><input name="size" type="text" placeholder="9W, 10.5, 5Y, M" maxlength="240" enterkeyhint="next" required></label>
+        <input name="size_system" type="hidden" value="" hidden>
+        <label data-question data-identity data-optional><span class="question-title">What's the barcode? <small>Optional</small></span><input name="gtin" type="text" inputmode="numeric" maxlength="14" enterkeyhint="next"></label>
+        <label data-question><span class="question-title">Where did you buy it?</span><select name="purchased_from" data-choices="all" required><option value="">Choose…</option><option value="__custom__">Enter manually</option></select></label>
+        <label data-question id="source-custom-label" hidden><span class="question-title">What's the seller's name?</span><input name="source_custom" type="text" placeholder="Store or private seller" maxlength="240" enterkeyhint="next"></label>
+        <label data-question><span class="question-title">When did you buy it?</span><input name="purchase_date" type="date" required></label>
+        <label data-question><span class="question-title">How many of this exact size?</span><input name="quantity" type="number" min="1" max="20" step="1" value="1" required enterkeyhint="next"></label>
+        <label data-question><span class="question-title">What was the price per pair before tax?</span><small id="purchase-price-context" class="purchase-price-context" hidden></small><input name="price_paid" type="text" inputmode="decimal" placeholder="100.00" required enterkeyhint="next"></label>
+        <div data-question>
+          <label><span class="question-title">What tax rate applies?</span><select name="tax_choice" data-choices><option value="13">13% HST</option><option value="5">5% GST</option></select></label>
+          <p id="tax-note" class="small-note" role="status" aria-live="polite"></p>
+          <button id="automatic-tax" class="text-button" type="button">Use suggested tax and cost</button>
+        </div>
+        <label data-question><span class="question-title">What's the final cost per pair?</span><input name="total_cost" type="text" inputmode="decimal" placeholder="113.00" required enterkeyhint="next"></label>
+        <label data-question data-optional id="receipt-reference-label"><span class="question-title">What's the receipt reference? <small>Optional</small></span><input name="receipt_reference" type="text" maxlength="240" placeholder="Order or receipt number" enterkeyhint="next"></label>
+        <div data-question id="purchase-summary">
+          <h3 class="question-title">Review your purchase</h3>
+          <dl class="question-summary editable-answers"></dl>
+          <details class="purchase-extra"><summary>Optional details</summary><dl class="question-summary editable-answers"></dl></details>
+        </div>
+        <div class="button-row"><button id="review-purchase" class="primary" type="submit">Save purchase</button></div>
+      </form>
+      <p id="intake-status" class="status" role="status" aria-live="polite"></p>
+      <section id="purchase-review" class="candidate-panel" aria-label="Possible duplicate purchase" hidden>
+        <h2>Check for duplicates</h2>
+        <div id="review-summary"></div>
+        <p id="duplicate-note" class="small-note"></p>
+        <ul id="sheet-evidence" class="small-note" hidden></ul>
+        <label id="duplicate-label" class="check-label" hidden><input id="duplicate-ack" type="checkbox">These are extra pairs, not the ones listed above.</label>
+        <p id="confirm-note" class="small-note"></p>
+        <button id="confirm-purchase" class="primary" type="button">Save extra pairs</button>
+        <button id="edit-purchase-answers" class="secondary" type="button">Edit answers</button>
+      </section>
+      <div class="button-row">
+        <a id="return-to-stockx-order" class="primary" href="/activity?view=attention" hidden>Back to StockX order</a>
+        <a id="scan-same-purchase" class="primary" href="/" hidden>Scan another from this purchase</a>
+        <button id="new-purchase" class="secondary" type="button" hidden>Enter another pair</button>
+        <button id="discard-purchase" class="text-button" type="button" hidden>Discard draft</button>
+      </div>
+    </section>
+    <section id="saved-inventory" class="card" aria-labelledby="saved-title">
+      <div class="section-heading"><h2 id="saved-title">Saved purchases</h2><button id="refresh-inventory" class="utility-icon" type="button" aria-label="Refresh saved purchases" title="Refresh saved purchases">{{ icon("refresh") }}</button></div>
+      <p id="saved-note" class="small-note"></p>
+      <p id="inventory-status" class="status" role="status" aria-live="polite"></p>
+      <ol id="inventory-list" class="history"></ol>
+    </section>
+  </main>
+</body>
+</html>

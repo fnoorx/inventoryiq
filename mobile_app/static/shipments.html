@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>InventoryIQ · Shipments</title>
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('shipments.mjs') }}"></script>
+</head>
+<body>
+  {% include "_navigation.html" %}
+  <main>
+    <div class="intro"><h1>Shipments</h1></div>
+    <p id="status" class="status" role="status" aria-live="polite">Loading…</p>
+    <section id="shipment-recovery" class="card" hidden>
+      <h2>Last shipment request</h2>
+      <p id="shipment-recovery-result" class="status" role="status"></p>
+      <div class="button-row">
+        <button id="shipment-check" class="secondary" type="button">Check status</button>
+        <button id="shipment-retry" class="primary" type="button" hidden>Retry same request</button>
+      </div>
+    </section>
+    <section id="sale-shipment" class="card" aria-labelledby="sale-shipment-title" hidden>
+      <h2 id="sale-shipment-title" tabindex="-1">Ship sale</h2>
+      <p id="shipment-product"></p>
+      <p id="shipment-carton" class="small-note" hidden></p>
+      <p id="shipment-context-status" class="status" role="status" hidden></p>
+      <div class="page-links">
+        <a id="shipment-back-sale" href="/direct-sales">Back to sale</a>
+        <a id="shipment-open-cartons" href="/cartons" hidden>Open cartons</a>
+      </div>
+      <form id="shipment-create" class="purchase-form" hidden>
+        <label id="shipment-state-step" data-question>
+          <span class="question-title">What stage is this shipment at?</span>
+          <select name="state" data-choices required>
+            <option value="">Choose a status</option>
+            <option value="ready">Ready</option>
+            <option value="labelled">Labelled</option>
+            <option value="handed_to_carrier">Shipped</option>
+          </select>
+        </label>
+        <label id="shipment-carrier-step" data-question data-optional>
+          <span class="question-title">Which carrier are you using?</span>
+          <input name="carrier" type="text" maxlength="60" enterkeyhint="next">
+        </label>
+        <label id="shipment-tracking-step" data-question data-optional>
+          <span class="question-title">What’s the tracking number?</span>
+          <input name="tracking" type="text" maxlength="80" autocapitalize="characters" autocomplete="off" enterkeyhint="next">
+        </label>
+        <label id="shipment-service-step" data-question data-optional>
+          <span class="question-title">Which service are you using?</span>
+          <input name="service" type="text" maxlength="60" enterkeyhint="next">
+        </label>
+        <div id="shipment-create-summary" data-question>
+          <h3 class="question-title">Review shipment</h3>
+          <dl id="shipment-create-answers" class="question-summary editable-answers"></dl>
+        </div>
+        <div class="button-row">
+          <button id="shipment-create-save" class="primary" type="submit" disabled>Save shipment</button>
+          <button id="shipment-review-again" class="secondary" type="button" hidden>Refresh review</button>
+        </div>
+      </form>
+    </section>
+    <section id="shipment-search-section" class="card" hidden>
+      <form id="shipment-search">
+        <label for="shipment-query">Search shipments</label>
+        <input id="shipment-query" type="search" maxlength="200" placeholder="Product, carton name or shipment ID">
+      </form>
+      <ul id="shipment-list" class="history"></ul>
+      <button id="shipment-more" class="secondary" type="button" hidden>Load more</button>
+    </section>
+    <dialog id="shipment-edit" class="quick-edit-dialog" aria-labelledby="shipment-edit-title">
+      <div class="quick-edit-header">
+        <div><h2 id="shipment-edit-title"></h2><p id="shipment-edit-product"></p></div>
+        <button id="shipment-edit-close" class="secondary action-icon" type="button" aria-label="Close editor">×</button>
+      </div>
+      <form id="shipment-edit-form" class="purchase-form">
+        <label id="shipment-edit-input-label" for="shipment-edit-input">New value</label>
+        <input id="shipment-edit-input" type="text">
+        <label id="shipment-edit-state-label" for="shipment-edit-state" hidden>New status</label>
+        <select id="shipment-edit-state" hidden></select>
+        <div class="button-row"><button id="shipment-edit-review" class="primary" type="submit">Review change</button></div>
+      </form>
+      <section id="shipment-edit-reviewed" class="edit-review" hidden>
+        <h3>Review change</h3>
+        <dl id="shipment-edit-answers" class="question-summary"></dl>
+        <div class="button-row">
+          <button id="shipment-edit-back" class="secondary" type="button">Back</button>
+          <button id="shipment-edit-save" class="primary" type="button">Save change</button>
+        </div>
+      </section>
+      <p id="shipment-edit-status" class="status" role="status" hidden></p>
+    </dialog>
+  </main>
+</body>
+</html>

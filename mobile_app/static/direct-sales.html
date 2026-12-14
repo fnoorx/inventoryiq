@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="InventoryIQ">
+  <title>InventoryIQ · Record a sale</title>
+  <link rel="manifest" href="{{ asset_url('manifest.webmanifest') }}">
+  <link rel="icon" href="{{ asset_url('icon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <script type="module" src="{{ asset_url('direct-sales.mjs') }}"></script>
+</head>
+<body>
+  {% include "_navigation.html" %}
+  <main>
+
+    <div class="intro"><h1 id="sale-page-title">Record a sale</h1><p id="sale-page-intro">For private and other non-StockX sales.</p></div>
+
+    <p id="sale-status" class="status" role="status" aria-live="polite">Loading…</p>
+    <button id="sale-check-request" class="secondary" type="button" hidden>Check last request</button>
+    <button id="net-check" type="button" class="secondary" hidden>Check payout status</button>
+    <section id="sale-controls" class="card" hidden>
+      <div id="sale-selected" class="price-product" hidden>
+        <strong id="sale-product"></strong><button id="sale-change-product" class="text-button" type="button">Change pair</button>
+      </div>
+      <form id="sale-form" class="purchase-form">
+        <div id="sale-pair-step" data-question>
+          <label for="sale-inventory-id" class="question-title">Which pair sold?</label><input id="sale-inventory-id" type="hidden" data-picker-status="Inventory">
+        </div>
+        <label id="sale-price-step" data-question><span class="question-title">What was the sale price?</span><small>Gross amount · CAD</small><input id="sale-item-price" type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" required></label>
+        <div id="sale-payout-step" data-question>
+          <label for="sale-net-received" class="question-title">What payout did you receive?</label>
+          <small>CAD, after fees and postage</small>
+          <input id="sale-net-received" type="text" inputmode="decimal" enterkeyhint="go" autocomplete="off">
+          <button id="sale-add-payout-later" class="text-button" type="button">Add payout later</button>
+        </div>
+        <label id="sale-time-step" data-question><span class="question-title">When did this pair sell?</span><input id="sale-time" type="datetime-local" required></label>
+        {% for id, label in [('shipping-charged', 'Shipping charged to buyer'), ('sales-tax', 'Sales tax collected'), ('platform-fee', 'Platform fee'), ('processing-fee', 'Processing fee'), ('postage-paid', 'Postage paid')] %}
+        <label id="sale-{{ id }}-step" data-question><span class="question-title">{{ label }}</span><small>CAD, optional</small><input id="sale-{{ id }}" type="text" inputmode="decimal" enterkeyhint="go" autocomplete="off"></label>
+        {% endfor %}
+        <div id="sale-form-actions" class="button-row"><button id="sale-review" class="primary" type="submit">Review sale</button></div>
+      </form>
+      <section id="sale-review-panel" class="edit-review" hidden>
+        <h3 id="sale-review-title" tabindex="-1">Review sale</h3>
+        <div id="sale-review-details"></div>
+        <dl id="sale-review-answers" class="question-summary editable-answers"></dl>
+        <details id="sale-review-fee-details"><summary>Fee breakdown (optional)</summary><dl id="sale-review-fees" class="question-summary editable-answers"></dl></details>
+        <div id="sale-review-holds" class="edit-warnings"></div>
+        <label id="sale-confirm-label" class="check-label"><input id="sale-physical-confirmed" type="checkbox">The pair and amounts are correct.</label>
+        <div class="button-row"><button id="sale-review-back" class="secondary" type="button">Back</button><button id="sale-confirm" class="primary" type="button" disabled>Save sale</button></div>
+      </section>
+    </section>
+    <section id="saved-sale" class="card" hidden>
+      <h2 id="saved-sale-product"></h2>
+      <dl id="saved-sale-answers" class="question-summary"></dl>
+      <div class="button-row">
+        <a id="saved-sale-link" class="secondary" hidden>Open sale</a>
+        {% if '/shipments' in (inventory_links | map(attribute=0) | list) %}
+        <a id="ship-sale-link" class="secondary" hidden>Ship sale</a>
+        {% endif %}
+      </div>
+      <form id="net-form" class="purchase-form" hidden>
+        <label data-question><span class="question-title">What payout did you receive?</span><small>CAD, after fees and postage</small><input id="net-amount" type="text" inputmode="decimal" enterkeyhint="go" maxlength="24" required></label>
+        <div class="button-row"><button id="net-review" type="submit" class="primary">Review payout</button></div>
+      </form>
+      <div id="net-panel" class="edit-review" hidden>
+        <h3 id="net-review-title" tabindex="-1">Review payout</h3>
+        <dl id="net-summary" class="question-summary"></dl>
+        <div class="button-row"><button id="net-back" type="button" class="secondary">Back</button><button id="net-confirm" type="button" class="primary">Save payout</button></div>
+      </div>
+    </section>
+    <section id="awaiting-payouts" class="card" hidden>
+      <h2>Payouts to add</h2>
+      <ul id="awaiting-payouts-list" class="history"></ul>
+    </section>
+    <section id="sale-sheet-panel" class="card" hidden>
+      <h2>Retry Sheet update</h2>
+
+      <label for="sale-sheet-inventory-id">Product</label><input data-product-picker id="sale-sheet-inventory-id" type="text" maxlength="20" autocomplete="off" placeholder="INV-000001">
+      <button id="sale-sheet-review" class="secondary" type="button">Review</button>
+      <div id="sale-sheet-review-panel" class="candidate-panel" hidden>
+        <p id="sale-sheet-review-details"></p>
+        <button id="sale-sheet-confirm" class="primary" type="button">Retry</button>
+      </div>
+      <button id="sale-sheet-check-request" class="secondary" type="button" hidden>Check last retry</button>
+    </section>
+  </main>
+</body>
+</html>

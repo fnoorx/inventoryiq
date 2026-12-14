@@ -5,7 +5,7 @@ from services.vision_label_extractor import (
     VisionLabelExtraction,
     VisibleSize,
     extract_visible_label,
-    normalize_style_code,
+    normalize_brand_style_code,
     select_vision_variants,
 )
 
@@ -22,25 +22,34 @@ class FakeResponses:
 
 def sample_extraction():
     return VisionLabelExtraction(
-        brand="Aether",
-        product_name="W Aether Meridian Pace 3",
-        raw_style_code="QX1002 300",
-        normalized_style_code="QX1002-300",
-        upc_candidates=["0200000000028"],
+        brand="Brand",
+        product_name="W Brand Sample X 3",
+        raw_style_code="ZZ0003 903",
+        normalized_style_code="ZZ0003-903",
+        upc_candidates=["0040000000013"],
         sizes=[
             VisibleSize(system="US_W", value="9"),
             VisibleSize(system="US_M", value="7.5"),
             VisibleSize(system="UK", value="6.5"),
         ],
-        raw_visible_text="W AETHER MERIDIAN ... QX1002 300",
+        raw_visible_text="W BRAND SAMPLE X ... ZZ0003 903",
         warnings=[],
         unreadable_fields=[],
     )
 
 
 def test_brand_style_code_normalization_preserves_raw_separation():
-    assert normalize_style_code("QX1002 300") == "QX1002-300"
-    assert normalize_style_code(" qx1002-300 ") == "QX1002-300"
+    assert normalize_brand_style_code("ZZ0003 903") == "ZZ0003-903"
+    assert normalize_brand_style_code(" zz0003-903 ") == "ZZ0003-903"
+
+
+def test_undashed_style_codes_get_their_dash():
+    # StockX writes some codes without the dash (ZZ0013938).
+    assert normalize_brand_style_code("ZZ0003903") == "ZZ0003-903"
+    assert normalize_brand_style_code("zz0013938") == "ZZ0013-938"
+    # All-digit codes and short text are left as they are, never guessed.
+    assert normalize_brand_style_code("000044111") == "000044111"
+    assert normalize_brand_style_code("AB12") == "AB12"
 
 
 def test_responses_api_uses_image_input_and_structured_output():

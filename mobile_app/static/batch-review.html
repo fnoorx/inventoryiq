@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#153d32">
+  <title>Review batch · InventoryIQ</title>
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('batch-motion.css') }}">
+  <script type="module" src="{{ asset_url('batch-review.mjs') }}"></script>
+</head>
+<body>
+  {% include "_navigation.html" %}
+  <main class="batch-review-page">
+    <div class="batch-review-header"><h1>{{ "Add a purchase" if style_purchase else "Review batch" }}</h1><span id="batch-style-position" class="batch-position" hidden></span></div>
+    <p id="batch-review-status" role="status" class="status"></p>
+    <button id="batch-skip-lookups" type="button" class="secondary" hidden>Enter remaining pairs manually</button>
+    <section id="batch-style" class="batch-style-card" aria-labelledby="batch-style-name" hidden>
+      <div id="batch-style-photo"></div>
+      <h2 id="batch-style-name" tabindex="-1"></h2>
+      <p id="batch-style-code"></p>
+      <div id="batch-pair-editor-host"></div>
+      <form id="batch-style-form" class="purchase-form">
+        <div data-question id="batch-size-question">
+          <h3 class="question-title">{{ "Which sizes did you buy?" if style_purchase else "Which sizes are in this batch?" }}</h3>
+          <section id="batch-size-picker" aria-label="Sizes and quantities">
+            <div class="batch-size-heading" {% if style_purchase %}hidden{% endif %}>
+              <div class="batch-size-mode" role="group" aria-label="Change quantity">
+                <button id="batch-size-add" type="button" aria-pressed="true">Add</button>
+                <button id="batch-size-remove" type="button" aria-pressed="false">Remove</button>
+              </div>
+            </div>
+            {% if style_purchase %}<p class="small-note">Tap to add a pair. Tap again after 5 to clear that size.</p>{% endif %}
+            <p id="batch-size-status" class="small-note" role="status"></p>
+            <div id="batch-size-grid" role="group" aria-label="Sizes and quantities"></div>
+            <button id="batch-manual-size" class="text-button" type="button" hidden>Enter a size</button>
+          </section>
+          <details id="batch-adjustments">
+            <summary>Pair details</summary>
+            <ul id="batch-review-sizes" class="history"></ul>
+          </details>
+          <button id="batch-previous-style" class="text-button" type="button" hidden>Previous style</button>
+        </div>
+        <label data-question><span class="question-title">When did you buy it?</span><input name="date" type="date" required></label>
+        <label data-question id="batch-store-choice"><span class="question-title">Where did you buy it?</span><select name="store_choice" data-choices="all" required>
+          <option value="">Choose a store…</option><option value="__custom__">Enter manually</option>
+        </select></label>
+        <label data-question id="batch-custom-store"><span class="question-title">What's the store name?</span><input name="store" type="text" maxlength="240" autocomplete="organization" enterkeyhint="next" required></label>
+        <label data-question><span class="question-title">What was the price per pair before tax?</span><input name="price" type="text" inputmode="decimal" maxlength="10" enterkeyhint="next" required></label>
+        <div data-question id="batch-style-summary">
+          <h3 class="question-title">Review this style</h3>
+          <dl class="question-summary editable-answers" id="batch-style-answers"></dl>
+          <output id="batch-style-total"></output>
+        </div>
+        <div class="button-row">
+          <button id="batch-next-style" class="primary" type="submit">Next style</button>
+        </div>
+      </form>
+      <p id="batch-save-status" class="status" role="status"></p>
+      <div id="batch-duplicates" class="edit-review" hidden>
+        <p id="batch-duplicate-summary"></p>
+        <ul id="batch-duplicate-list"></ul>
+        <button id="batch-confirm" class="primary" type="button">Save these extra pairs</button>
+        <button id="batch-cancel-confirm" class="secondary" type="button">Back</button>
+      </div>
+    </section>
+    <a id="batch-return" class="secondary" href="{{ '/inventory' if style_purchase else '/' }}">{{ 'Back to purchases' if style_purchase else 'Back to scanner' }}</a>
+    <button id="discard-batch-review" type="button" class="text-button" hidden>Discard draft</button>
+  </main>
+  <template id="batch-editor">
+    <form class="purchase-form batch-row-editor">
+      <label data-question><span class="question-title">What's the product name?</span><input name="product_name" type="text" maxlength="240" enterkeyhint="next" required></label>
+      <label data-question><span class="question-title">What's the style code?</span><input name="style_code" type="text" maxlength="240" enterkeyhint="next" required></label>
+      <label data-question><span class="question-title">What's the size on the box?</span><input name="size" type="text" maxlength="40" enterkeyhint="next" required></label>
+      <label data-question data-optional><span class="question-title">What size system is printed? <small>Optional</small></span><input name="size_system" type="text" maxlength="40" enterkeyhint="next" placeholder="US, UK, EU"></label>
+      <label data-question><span class="question-title">What type of item is it?</span><select name="item_type" data-choices><option>Footwear</option><option>Apparel</option><option>Accessory</option></select></label>
+      <label data-question data-optional><span class="question-title">Use a different price before tax? <small>Optional</small></span><input name="price_paid" type="text" inputmode="decimal" maxlength="10" placeholder="Use style price" enterkeyhint="next"></label>
+      <label data-question data-optional><span class="question-title">Use a different final cost? <small>Optional</small></span><input name="total_cost" type="text" inputmode="decimal" maxlength="10" placeholder="Calculate tax automatically" enterkeyhint="next"></label>
+      <div data-question><h3 class="question-title">Review pair details</h3><dl class="question-summary"></dl><p class="small-note" data-editor-note hidden>Price changes apply to one pair.</p></div>
+      <div class="button-row">
+        <button class="primary" type="submit">Save pair details</button>
+        <button class="secondary" type="button" data-cancel>Cancel</button>
+      </div>
+    </form>
+  </template>
+</body>
+</html>
